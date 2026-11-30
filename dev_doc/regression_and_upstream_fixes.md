@@ -212,3 +212,4 @@ powershell -ExecutionPolicy Bypass -File tools/idf.ps1 build -IdfPath D:\dev\sms
 
 已核实但本轮按用户决定未修改（模组核心逻辑，需实机验证后再处理）：任意 AT 命令超时都会硬重启对应模组（如 SIM 存储短信很多时 `CMGL` 轮询超时可能反复重启）；跨任务命令最长约 5 秒才被模组任务处理；命令未真正执行（队列满/eSIM 会话占用）也会触发发短信前的硬重启；长短信分段过期时残段被静默丢弃；BOOT 长按开启的热点在未提交时不会自动关闭。另：2026-10-15 的 12 小时采样在开始约 3 分钟后全部请求失败（先 URLError、后 RemoteDisconnected），现有记录不足以判定是设备 HTTP 服务还是电脑网络所致，需在实机重新采样。
 
+验证（2026-11-30，未连接设备）：`tools/test_all.py` 40 组中 38 组通过，`admin_generation`（RG-005，暂缓）按预期失败，`sdk_and_delivery` 在无 SDK 阶段为 PARTIAL；随后以独立 SDK 副本运行 `tools/test_sdk_suite.py --require-sdk` 25 项全部通过、零跳过。`tools/idf.ps1 build`（SDK 副本 `D:\dev\sms-sdk-idf-v5.5.5`，已打仓库补丁）编译通过，`verify_build` PASS（1007 编译单元），应用镜像 `0x1522e0`，OTA 槽剩余 `0x4dd20`（约 19%），本工程源码无新增编译警告。网页在 375×812 预览下检查了配网页、概览、收发短信和系统设置。未烧录、未实测。
