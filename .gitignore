@@ -19,4 +19,7 @@ __pycache__/
 
 /dist/
 /hardware-tests/
+
+# 本机主机测试工具（Zig C/C++ 编译器等），不纳入版本库
+/.host-tools/
 !/dependencies.lock
