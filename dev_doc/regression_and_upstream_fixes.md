@@ -1,6 +1,6 @@
 # 离线回归与上游修复维护台账
 
-更新日期：2026-10-18。唯一工程：`D:\Workspace\SMS-Forwarder-C3-upstream-dual`。
+更新日期：2026-11-30。唯一工程：`D:\Workspace\SMS-Forwarder`（原 `SMS-Forwarder-C3-upstream-dual`）。2026-11-30 本轮记录见文末“2026-11-30 稳定性与界面整理”。
 
 ## 当前结论
 
@@ -32,9 +32,10 @@ SDK／交付／同步专项 25 项通过、零跳过；网页生成资源一致�
 在本工程运行，主机编译器可替换成支持 C++17 的 `c++`。测试所有短信/网络/存储操作都使用模拟边界。
 
 ```powershell
-Set-Location D:\Workspace\SMS-Forwarder-C3-upstream-dual
-$env:CXX='D:/Workspace/SMS-Forwarder-C3/.host-tools/ziglang/zig.exe c++ -Dtimegm=_mkgmtime -Wno-nullability-completeness'
-$env:CC='D:/Workspace/SMS-Forwarder-C3/.host-tools/ziglang/zig.exe cc'
+Set-Location D:\Workspace\SMS-Forwarder
+# Zig 主机编译器保存在本工程忽略跟踪的 .host-tools/ 中
+$env:CXX='D:/Workspace/SMS-Forwarder/.host-tools/ziglang/zig.exe c++ -Dtimegm=_mkgmtime -Wno-nullability-completeness'
+$env:CC='D:/Workspace/SMS-Forwarder/.host-tools/ziglang/zig.exe cc'
 $env:PATH='D:\Software\NodeJS\node-v24.21.0-win-x64;'+$env:PATH
 $env:IDF_PATH='D:/dev/sms-sdk-idf-v5.5.5'
 $env:TEST_OUTPUT='build/regression-20261018'
@@ -192,4 +193,22 @@ powershell -ExecutionPolicy Bypass -File tools/idf.ps1 build -IdfPath D:\dev\sms
 - 真实双 UART/模块身份/电源、收发中英文分段短信、被动来电、换卡、忙和超时恢复；任何计费操作先确认授权及预算。
 - 外部推送十种服务、SMTP/TLS、Wi-Fi 扫描/DNS/mDNS/SNTP、多网络恢复、蜂窝 PDP/TLS；不以请求体正确推断服务端接受。
 - NVS 真实掉电/容量边界、恢复备份、日志及收发件箱重启；OTA 中断/错误镜像/启动/回滚。
-- 获准后执行保号、跨日、配置变化取消、eSIM 操作；长时间双卡并发、内存/任务栈及连续稳定性。最终硬件验收前不清理旧工程。
+- 获准后执行保号、跨日、配置变化取消、eSIM 操作；长时间双卡并发、内存/任务栈及连续稳定性。（旧工程已于 2026-11-30 按用户决定清理。）
+
+## 2026-11-30 稳定性与界面整理
+
+按用户要求：保留本工程并改名为 `D:\Workspace\SMS-Forwarder`，删除 `SMS-Forwarder-C3`（含其 hardware-tests）与 SIMGuard 工程；版本 `1.1.7-dual.3`。RG-005 用户再次决定暂缓，`admin_generation` 保持真实失败。未烧录、未连接设备。
+
+| 编号 | 问题 | 处理 |
+|---|---|---|
+| RG-008 | 网页后台任务（保号、定时任务、ping、eSIM、SIM 设置下发）与管理员短信任务在 `std::string` 等局部对象存活时调用 `vTaskDelete`，每次运行泄漏堆 | 工作函数改为正常 return，由 `create_task` 包装统一删除任务；管理员任务局部对象放入内层作用域 |
+| RG-009 | `/status` 的 `smsTotal` 在 SIM2 页把 SIM2 计数加两次、漏掉 SIM1 | 改为显式两卡合计 |
+| RG-010 | 保号失败只写 RAM 日志，不通知 | 失败时推送/邮件一次维护通知 |
+| RG-011 | 导入旧备份会回退保号/定时任务执行标记；保存定时任务在持久化锁外读取 `lastRun`，可能覆盖执行线程刚写入的标记 → 计费动作重复 | 导入时标记不得回退；保存时在事务内读取 |
+| RG-012 | 32 字节 SSID、64 位十六进制 PSK 被 `strlcpy` 截掉最后一位 | 按长度复制定长字段 |
+| RG-013 | 心跳无可用通道时每分钟两行日志，挤掉 120 行日志环 | 无通道时每天只记一次，仍每分钟检查 |
+| RG-014 | 配网热点 192.168.1.1/24 与常见家用路由同网段，热点与 STA 同时在线时可能劫持本机 DNS/路由 | 热点改为 192.168.4.1/24 |
+| UI | 复制按钮在 http 页面不可用、恢复出厂提示错误（WiFi 也会清空）、iOS 输入框缩放、双卡状态显示英文内部状态等 | 见提交 “Polish phone console and provisioning page for release” |
+
+已核实但本轮按用户决定未修改（模组核心逻辑，需实机验证后再处理）：任意 AT 命令超时都会硬重启对应模组（如 SIM 存储短信很多时 `CMGL` 轮询超时可能反复重启）；跨任务命令最长约 5 秒才被模组任务处理；命令未真正执行（队列满/eSIM 会话占用）也会触发发短信前的硬重启；长短信分段过期时残段被静默丢弃；BOOT 长按开启的热点在未提交时不会自动关闭。另：2026-10-15 的 12 小时采样在开始约 3 分钟后全部请求失败（先 URLError、后 RemoteDisconnected），现有记录不足以判定是设备 HTTP 服务还是电脑网络所致，需在实机重新采样。
+
