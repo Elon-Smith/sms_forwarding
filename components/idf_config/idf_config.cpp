@@ -1045,6 +1045,16 @@ esp_err_t idf_config_import_text(const std::string& text, int* applied_count)
         pos = end + 1;
     }
 
+    // 导入较旧的备份不得回退运行进度标记(保号/定时任务上次执行时间)：
+    // 否则已执行过的计费动作(短信/USSD/流量)会被判为到期而立即重复执行。
+    if (next->kaLastTime < base->kaLastTime) next->kaLastTime = base->kaLastTime;
+    if (next->modem2.kaLastTime < base->modem2.kaLastTime) next->modem2.kaLastTime = base->modem2.kaLastTime;
+    for (int i = 0; i < IDF_MAX_SCHED_TASKS; ++i) {
+        if (next->schedTasks[i].lastRun < base->schedTasks[i].lastRun) {
+            next->schedTasks[i].lastRun = base->schedTasks[i].lastRun;
+        }
+    }
+
     for (const auto& task : next->schedTasks) {
         if (!idf_config_validate_sched_task(task)) return ESP_ERR_INVALID_ARG;
     }
@@ -1772,15 +1782,6 @@ esp_err_t idf_config_save_sched_tasks(const IdfSchedTask tasks[IDF_MAX_SCHED_TAS
         if (!idf_config_validate_sched_task(tasks[i])) return ESP_ERR_INVALID_ARG;
     }
     IdfSchedTask next[IDF_MAX_SCHED_TASKS];
-    bool was_enabled[IDF_MAX_SCHED_TASKS] = {};
-    uint32_t last_run[IDF_MAX_SCHED_TASKS] = {};
-    xSemaphoreTake(s_config_mutex, portMAX_DELAY);
-    for (int i = 0; i < IDF_MAX_SCHED_TASKS; ++i) {
-        was_enabled[i] = s_config.schedTasks[i].enabled;
-        last_run[i] = s_config.schedTasks[i].lastRun;
-    }
-    xSemaphoreGive(s_config_mutex);
-
     uint32_t now = static_cast<uint32_t>(time(nullptr));
     for (int i = 0; i < IDF_MAX_SCHED_TASKS; ++i) {
         next[i] = tasks[i];
@@ -1790,19 +1791,19 @@ esp_err_t idf_config_save_sched_tasks(const IdfSchedTask tasks[IDF_MAX_SCHED_TAS
         if (next[i].action > 3) next[i].action = 0;
         limit_utf8_bytes(next[i].target, 128);
         limit_utf8_bytes(next[i].payload, 128);
-        next[i].lastRun = last_run[i];
-        if (next[i].enabled && !was_enabled[i] && next[i].lastRun == 0 && now >= 1700000000u) {
-            next[i].lastRun = now;
-        }
     }
 
     ConfigTransaction tx;
     if (tx.error() != ESP_OK) return tx.error();
-    esp_err_t err = ESP_OK;
-    if (err == ESP_OK) {
-        xSemaphoreTake(s_config_mutex, portMAX_DELAY);
-        for (int i = 0; i < IDF_MAX_SCHED_TASKS; ++i) tx.next().schedTasks[i] = next[i];
-        xSemaphoreGive(s_config_mutex);
+    // 运行进度(lastRun)必须在持久化锁内从事务快照读取：若在锁外先读，任务执行线程
+    // 恰好在两者之间写入的“本次已尝试”标记会被这里的旧值覆盖，导致计费动作重复执行。
+    for (int i = 0; i < IDF_MAX_SCHED_TASKS; ++i) {
+        const IdfSchedTask& current = tx.next().schedTasks[i];
+        next[i].lastRun = current.lastRun;
+        if (next[i].enabled && !current.enabled && next[i].lastRun == 0 && now >= 1700000000u) {
+            next[i].lastRun = now;
+        }
+        tx.next().schedTasks[i] = next[i];
     }
     return tx.commit();
 }

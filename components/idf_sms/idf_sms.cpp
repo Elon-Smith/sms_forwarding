@@ -264,16 +264,19 @@ void admin_sms_task(void* raw)
         return;
     }
     vTaskDelay(pdMS_TO_TICKS(250));
-    std::string send_message;
-    esp_err_t err = idf_sms_send_text(arg->target, arg->content, send_message);
-    bool ok = (err == ESP_OK);
-    std::string subject = ok ? "短信发送成功" : "短信发送失败";
-    std::string body = "管理员命令执行结果:\n命令: " + arg->command +
-                       "\n目标号码: " + arg->target +
-                       "\n短信内容: " + arg->content +
-                       "\n执行结果: " + (ok ? "成功" : "失败") +
-                       "\n详情: " + send_message;
-    idf_push_enqueue_email(subject.c_str(), body.c_str());
+    {
+        // 局部 std::string 必须在 vTaskDelete 之前析构，否则每次命令都会泄漏堆内存
+        std::string send_message;
+        esp_err_t err = idf_sms_send_text(arg->target, arg->content, send_message);
+        bool ok = (err == ESP_OK);
+        std::string subject = ok ? "短信发送成功" : "短信发送失败";
+        std::string body = "管理员命令执行结果:\n命令: " + arg->command +
+                           "\n目标号码: " + arg->target +
+                           "\n短信内容: " + arg->content +
+                           "\n执行结果: " + (ok ? "成功" : "失败") +
+                           "\n详情: " + send_message;
+        idf_push_enqueue_email(subject.c_str(), body.c_str());
+    }
     delete arg;
     s_admin_sms_busy.store(false, std::memory_order_relaxed);
     vTaskDelete(nullptr);

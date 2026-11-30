@@ -101,7 +101,7 @@ mock_config = {
 }
 
 mock_status = {
-    "version": "1.1.7-dual.1-preview",
+    "version": "1.1.7-dual.3",
     "modems": [{"sim":i,"ready":True,"phase":"ready","smsTotal":i*4,"callCapability":0,"esimCapability":0} for i in (1,2)],
     "modemReady": True,
     "modemPhase": "ready",

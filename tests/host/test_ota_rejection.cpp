@@ -11,7 +11,7 @@ constexpr int HTTPD_400_BAD_REQUEST=400,HTTPD_413_CONTENT_TOO_LARGE=413,HTTPD_50
 using TickType_t=uint32_t;using esp_ota_handle_t=int;
 struct httpd_req_t{size_t content_len=0,offset=0;int status=200;std::string body,content_type="multipart/form-data; boundary=xyz",sha,response;};
 struct esp_partition_t{size_t size=8192;};esp_partition_t partition;
-struct esp_app_desc_t{char project_name[32]="sms_forwarding_dual",version[32]="1.1.7-dual.2-idf555";};esp_app_desc_t candidate;
+struct esp_app_desc_t{char project_name[32]="sms_forwarding_dual",version[32]="1.1.7-dual.3";};esp_app_desc_t candidate;
 bool auth=true,csrf=true,no_partition=false;int begins=0,aborts=0,ends=0,boots=0,restarts=0,begin_error=0,write_error=0,end_error=0,description_error=0,boot_error=0;
 size_t chunk=13;int recv_timeouts=0;bool disconnected=false;TickType_t ticks=0,tick_step=1;std::string written,hashed;
 TickType_t pdMS_TO_TICKS(int x){return x;}TickType_t xTaskGetTickCount(){ticks+=tick_step;return ticks;}

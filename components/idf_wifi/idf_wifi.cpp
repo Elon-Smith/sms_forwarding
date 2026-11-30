@@ -61,6 +61,18 @@ static char s_ntp_server[128] = "ntp.aliyun.com";
 static esp_timer_handle_t s_ap_close_timer = nullptr;
 static std::atomic<bool> s_provisioning{false};  // 配网页触发的连接进行中：连上后延时关热点
 static constexpr uint32_t AP_PROVISION_HOLD_MS = 20000;  // 连上后保留热点让配网页显示 IP
+// 配网热点地址：避开家用路由器常见的 192.168.1.0/24，热点与 STA 同时在线时不会抢占路由/DNS
+static constexpr const char* AP_IP_STR = "192.168.4.1";
+static constexpr const char* AP_NET_STR = "192.168.4.0";
+static constexpr const char* AP_URL = "http://192.168.4.1/";
+
+// wifi_config_t 的 SSID(32) / 密码(64) 是定长字节数组，满长度时不要求结尾 NUL。
+// strlcpy 会把 32 字节 SSID 或 64 位十六进制 PSK 截掉最后一位，导致永远连不上。
+static void copy_wifi_field(uint8_t* dst, size_t capacity, const std::string& src)
+{
+    size_t n = src.size() < capacity ? src.size() : capacity;
+    memcpy(dst, src.data(), n);
+}
 
 static esp_err_t start_provisioning_ap(bool manual = false);
 static void wifi_event_handler(void*, esp_event_base_t event_base, int32_t event_id, void* event_data);
@@ -531,7 +543,7 @@ static bool mdns_query_matches_host(const uint8_t* packet, int len, int offset,
 static bool mdns_pick_ip(uint32_t from_addr, uint8_t out[4])
 {
     bool ap = ap_state_snapshot().mode;
-    if (ap && (from_addr & inet_addr("255.255.255.0")) == inet_addr("192.168.1.0")) {
+    if (ap && (from_addr & inet_addr("255.255.255.0")) == inet_addr(AP_NET_STR)) {
         out[0] = 192; out[1] = 168; out[2] = 1; out[3] = 1;
         return true;
     }
@@ -664,7 +676,7 @@ static void mdns_sms_task(void*)
         return 0;
     };
     auto ap_addr = []() -> uint32_t {
-        return ap_state_snapshot().mode ? inet_addr("192.168.1.1") : 0;
+        return ap_state_snapshot().mode ? inet_addr(AP_IP_STR) : 0;
     };
     // 退组再加组：既处理网卡/IP 变化，也用于周期性逼 lwIP 重发 IGMP 报告
     // (对已加入的组重复 ADD 只会加引用计数，不会重发报告)。返回"是否新加入"。
@@ -803,15 +815,15 @@ static void start_mdns_task_once()
 static esp_err_t configure_ap_netif(void)
 {
     esp_netif_ip_info_t ip_info = {};
-    esp_netif_set_ip4_addr(&ip_info.ip, 192, 168, 1, 1);
-    esp_netif_set_ip4_addr(&ip_info.gw, 192, 168, 1, 1);
+    esp_netif_set_ip4_addr(&ip_info.ip, 192, 168, 4, 1);
+    esp_netif_set_ip4_addr(&ip_info.gw, 192, 168, 4, 1);
     esp_netif_set_ip4_addr(&ip_info.netmask, 255, 255, 255, 0);
 
     ESP_ERROR_CHECK_WITHOUT_ABORT(esp_netif_dhcps_stop(s_ap_netif));
     esp_err_t err = esp_netif_set_ip_info(s_ap_netif, &ip_info);
     if (err != ESP_OK) return err;
 
-    const char* captive_uri = "http://192.168.1.1/";
+    const char* captive_uri = AP_URL;
     ESP_ERROR_CHECK_WITHOUT_ABORT(esp_netif_dhcps_option(
         s_ap_netif, ESP_NETIF_OP_SET, ESP_NETIF_CAPTIVEPORTAL_URI,
         const_cast<char*>(captive_uri), strlen(captive_uri)));
@@ -828,7 +840,7 @@ static esp_err_t start_provisioning_ap(bool manual)
             idf_log_line("BOOT长按触发：保留当前配网热点，已切为手动配网模式");
         }
         start_dns_task_once();
-        idf_logf("配网热点已开启，请访问 http://192.168.1.1/");
+        idf_logf("配网热点已开启，请访问 %s", AP_URL);
         return ESP_OK;
     }
 
@@ -867,10 +879,10 @@ static esp_err_t start_provisioning_ap(bool manual)
     if (sta_can_connect()) ESP_ERROR_CHECK_WITHOUT_ABORT(esp_wifi_connect());
     set_ap_state(true, manual, ssid);
     start_dns_task_once();
-    ESP_LOGW(TAG, "%s: %s, http://192.168.1.1/",
-             manual ? "BOOT长按触发，已开启配网热点" : "已开启配网热点", ssid);
-    idf_logf("%s: %s, http://192.168.1.1/",
-             manual ? "BOOT长按触发，已开启配网热点" : "已开启配网热点", ssid);
+    ESP_LOGW(TAG, "%s: %s, %s",
+             manual ? "BOOT长按触发，已开启配网热点" : "已开启配网热点", ssid, AP_URL);
+    idf_logf("%s: %s, %s",
+             manual ? "BOOT长按触发，已开启配网热点" : "已开启配网热点", ssid, AP_URL);
     return ESP_OK;
 }
 
@@ -907,8 +919,8 @@ static void provision_button_task(void*)
 static esp_err_t wifi_apply_and_connect(const std::string& ssid, const std::string& pass)
 {
     wifi_config_t sta_config = {};
-    strlcpy(reinterpret_cast<char*>(sta_config.sta.ssid), ssid.c_str(), sizeof(sta_config.sta.ssid));
-    strlcpy(reinterpret_cast<char*>(sta_config.sta.password), pass.c_str(), sizeof(sta_config.sta.password));
+    copy_wifi_field(sta_config.sta.ssid, sizeof(sta_config.sta.ssid), ssid);
+    copy_wifi_field(sta_config.sta.password, sizeof(sta_config.sta.password), pass);
     sta_config.sta.scan_method = WIFI_FAST_SCAN;
     sta_config.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
     sta_config.sta.threshold.authmode = WIFI_AUTH_OPEN;
@@ -1196,8 +1208,8 @@ esp_err_t idf_wifi_provision_connect(const std::string& ssid, const std::string&
 {
     if (!s_started.load(std::memory_order_relaxed)) return ESP_ERR_INVALID_STATE;
     wifi_config_t sta_config = {};
-    strlcpy(reinterpret_cast<char*>(sta_config.sta.ssid), ssid.c_str(), sizeof(sta_config.sta.ssid));
-    strlcpy(reinterpret_cast<char*>(sta_config.sta.password), pass.c_str(), sizeof(sta_config.sta.password));
+    copy_wifi_field(sta_config.sta.ssid, sizeof(sta_config.sta.ssid), ssid);
+    copy_wifi_field(sta_config.sta.password, sizeof(sta_config.sta.password), pass);
     sta_config.sta.scan_method = WIFI_FAST_SCAN;
     sta_config.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
     sta_config.sta.threshold.authmode = WIFI_AUTH_OPEN;
@@ -1286,7 +1298,7 @@ IdfWifiStatus idf_wifi_get_status(void)
     ApState ap_state = ap_state_snapshot();
     s.apMode = ap_state.mode;
     s.apSsid = ap_state.ssid;
-    if (ap_state.mode) s.apIp = "192.168.1.1";
+    if (ap_state.mode) s.apIp = AP_IP_STR;
 
     uint8_t mac[6] = {};
     if (esp_read_mac(mac, ESP_MAC_WIFI_STA) == ESP_OK) s.mac = mac_to_string(mac);

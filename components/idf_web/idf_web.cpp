@@ -60,7 +60,10 @@ public:
         BaseType_t ok = ::xTaskCreate([](void* raw) {
             Dispatch value = *static_cast<Dispatch*>(raw);
             delete static_cast<Dispatch*>(raw);
+            // 工作函数必须正常 return 而不是自行 vTaskDelete：否则其栈上的
+            // std::string/vector 等局部对象不会析构，每次运行都会泄漏堆内存。
             (value.owner->*value.worker)(value.arg);
+            vTaskDelete(nullptr);
         }, name, stack, ctx, priority, handle);
         if (ok != pdPASS) delete ctx;
         return ok;
@@ -450,7 +453,8 @@ esp_err_t handle_status(httpd_req_t* req)
     body += buf;
     snprintf(buf, sizeof(buf),
              "\"smsTotal\":%u,\"lastSmsEpoch\":%u,",
-             static_cast<unsigned>(sms.total + idf_sms_get_status(2).total),
+             // 概览“累计收到”为两卡合计，与所选卡无关；避免 SIM2 页把 SIM2 计数加两次
+             static_cast<unsigned>(idf_sms_get_status(IDF_SIM1).total + idf_sms_get_status(IDF_SIM2).total),
              static_cast<unsigned>(sms.lastSmsEpoch));
     body += buf;
     snprintf(buf, sizeof(buf),
@@ -1197,7 +1201,7 @@ struct ModemApplyTaskArg {
 void modem_apply_task(void* raw)
 {
     ModemApplyTaskArg* arg = static_cast<ModemApplyTaskArg*>(raw);
-    if (arg->generation != idf_modem_get_status(sim_).generation) { delete arg; vTaskDelete(nullptr); return; }
+    if (arg->generation != idf_modem_get_status(sim_).generation) { delete arg; return; }
     bool data_changed = arg->dataChanged;
     bool operator_changed = arg->operatorChanged;
     bool data_enabled = arg->dataEnabled;
@@ -1211,7 +1215,6 @@ void modem_apply_task(void* raw)
         if (cellular_job_active_locked()) {
             cell_job_unlock();
             idf_log_line("SIM 设置已保存，蜂窝/eSIM 任务正忙，暂不立即下发 COPS/CGACT");
-            vTaskDelete(nullptr);
             return;
         }
         s_modem_apply_running = true;
@@ -1219,7 +1222,6 @@ void modem_apply_task(void* raw)
         cell_job_unlock();
     } else {
         idf_log_line("SIM 设置已保存，蜂窝任务状态锁忙，暂不立即下发 COPS/CGACT");
-        vTaskDelete(nullptr);
         return;
     }
 
@@ -1228,7 +1230,6 @@ void modem_apply_task(void* raw)
             s_modem_apply_running = false;
             cell_job_unlock();
         }
-        vTaskDelete(nullptr);
     };
 
     IdfModemStatus modem = idf_modem_get_status(sim_);
@@ -2465,7 +2466,7 @@ void esim_task(void* arg_raw)
     EsimTaskArg* arg = static_cast<EsimTaskArg*>(arg_raw);
     if (arg->generation != idf_modem_get_status(sim_).generation) {
         if (cell_job_lock(portMAX_DELAY)) { s_esim_job.queued = false; s_esim_job.running = false; s_esim_job.done = true; s_esim_job.success = false; s_esim_job.message = "卡身份已改变，旧任务取消"; cell_job_unlock(); }
-        delete arg; vTaskDelete(nullptr); return;
+        delete arg; return;
     }
     std::string action = std::move(arg->action);
     std::string identifier = std::move(arg->identifier);
@@ -2596,7 +2597,6 @@ void esim_task(void* arg_raw)
         cell_job_unlock();
     }
     idf_logf("%s: %s", esim_action_label(action).c_str(), ok ? "完成" : final_message.c_str());
-    vTaskDelete(nullptr);
 }
 
 bool start_esim_job(const std::string& action,
@@ -2685,7 +2685,7 @@ void ping_task(void* arg_raw)
     PingTaskArg* arg = static_cast<PingTaskArg*>(arg_raw);
     if (arg->generation != idf_modem_get_status(sim_).generation) {
         if (cell_job_lock(portMAX_DELAY)) { s_ping_job.queued = false; s_ping_job.running = false; s_ping_job.done = true; s_ping_job.success = false; s_ping_job.message = "卡身份已改变，旧任务取消"; cell_job_unlock(); }
-        delete arg; vTaskDelete(nullptr); return;
+        delete arg; return;
     }
     if (cell_job_lock()) {
         s_ping_job.queued = false;
@@ -2709,7 +2709,6 @@ void ping_task(void* arg_raw)
         cell_job_unlock();
     }
     delete arg;
-    vTaskDelete(nullptr);
 }
 
 bool valid_ussd_code(const std::string& code)
@@ -2959,6 +2958,12 @@ void keepalive_task(void* arg_raw)
     } else {
         idf_logf("保号动作失败: %s", message.c_str());
         message += "；本次不自动重试，请核对运营商结果后手动操作";
+        // 失败同样推送一次：否则只留在 RAM 日志里，下次到期可能已在数月之后，号码有停机风险
+        std::string notice = "保号动作执行失败。\n方式: ";
+        notice += (cfg.kaAction == 2 ? "发送短信" : (cfg.kaAction == 3 ? "USSD 查询" : "蜂窝数据流量"));
+        notice += "\n原因: " + message;
+        enqueue_maintenance_notice(cfg.tzOffsetMin, cfg.emailEnabled, "保号动作失败", notice,
+                                   static_cast<uint32_t>(time(nullptr)));
     }
 
     // 终态必须写进去：这里拿不到锁就放弃的话，任务状态永远停在 running，
@@ -2972,7 +2977,6 @@ void keepalive_task(void* arg_raw)
                                      : (message.empty() ? "保号动作失败，请查看日志" : message);
         cell_job_unlock();
     }
-    vTaskDelete(nullptr);
 }
 
 bool start_keepalive_job(const IdfKeepaliveRunView& cfg, const char* queued_message,
@@ -3254,7 +3258,6 @@ void sched_task_worker(void* arg_raw)
     }
     if (ok) idf_logf("定时任务完成: %s", label.c_str());
     else idf_logf("定时任务失败: %s: %s", label.c_str(), message.c_str());
-    vTaskDelete(nullptr);
 }
 
 bool start_sched_job(const IdfSchedRunView& cfg, int index, std::string& message, bool& already_running)
@@ -3341,6 +3344,7 @@ void scheduler_task(void*)
     uint32_t last_ka_check_ms = 0;
     bool prev_ka_enabled = false;
     IdfDailyHeartbeat heartbeat(load_daily_last_day("hb_day"));
+    int64_t heartbeat_no_target_day = -1;
     bool heartbeat_waiting_for_time = false;
     int64_t health_last_day = load_daily_last_day(sim_ == 1 ? "health_day" : "health_day2");
     int64_t rb_last_day = -1;
@@ -3432,6 +3436,18 @@ void scheduler_task(void*)
 
             heartbeat.poll(sim_ == IDF_SIM1 && cfg.hbEnabled, cfg.hbHour, now, cfg.tzOffsetMin,
                            static_cast<uint64_t>(esp_timer_get_time() / 1000ULL), [&]() {
+                const IdfConfigStatusView targets = idf_config_get_status_view(sim_);
+                const bool has_push = targets.pushEnabled && targets.pushEnabledCount > 0;
+                const bool has_email = targets.emailEnabled && targets.emailConfigured;
+                if (!has_push && !has_email) {
+                    // 没有任何可用通道时不尝试入队：每分钟重试仍保留(配置后当天即可补发)，
+                    // 但只在当天首次记录一条日志，避免持续刷屏挤掉 120 行日志环里的有用信息。
+                    if (heartbeat_no_target_day != day) {
+                        idf_log_line("每日心跳未发送：没有已启用的推送通道或完整的邮件配置");
+                        heartbeat_no_target_day = day;
+                    }
+                    return false;
+                }
                 IdfSmsStatus sms = idf_sms_get_status(sim_);
                 char body[320];
                 const auto m1 = idf_modem_get_status(1);
@@ -4050,7 +4066,7 @@ esp_err_t handle_not_found(httpd_req_t* req)
 {
     if (idf_wifi_get_status().apMode) {
         httpd_resp_set_status(req, "302 Found");
-        httpd_resp_set_hdr(req, "Location", "http://192.168.1.1/");
+        httpd_resp_set_hdr(req, "Location", "http://192.168.4.1/");
         return httpd_resp_send(req, nullptr, 0);
     }
     httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "Not Found");

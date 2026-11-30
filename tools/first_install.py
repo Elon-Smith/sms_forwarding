@@ -10,7 +10,7 @@ from package_candidate import FLASH_SIZE, ROOT, image_identity, sha
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--package',type=Path,default=ROOT/'dist/1.1.7-dual.2-idf555-candidate')
+    p.add_argument('--package',type=Path,default=ROOT/'dist/1.1.7-dual.3')
     p.add_argument('--port',required=True)
     p.add_argument('--expected-mac',required=True)
     p.add_argument('--backup-dir',type=Path,required=True)

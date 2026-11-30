@@ -60,7 +60,7 @@ extern "C" void app_main(void)
 
     // 原生 ESP-IDF 启动：Web、配置、WiFi、推送、模组、短信均不依赖 Arduino runtime。
     ESP_LOGI(TAG, "ESP-IDF port bootstrap started");
-    idf_logf("ESP-IDF 迁移版启动: %s", IDF_FW_VERSION);
+    idf_logf("双卡短信转发器固件启动: v%s", IDF_FW_VERSION);
     ESP_LOGI(TAG, "web hash=%s shell=%u css=%u js=%u",
              WEB_ASSET_HASH,
              static_cast<unsigned>(WEB_INDEX.length),
