@@ -43,7 +43,7 @@ function toast() {return elements.saveToast;}
   assert.equal(timers.size, 0, '执行中提示保持可见');
   await settle(); await settle();
   assert(toast().classList.contains('ok'));
-  assert.match(toast()._message.textContent, /payload 下载完成/);
+  assert.match(toast()._message.textContent, /流量测试完成/);
   assert.equal(toast().attrs.role, 'status');
   assert.equal(context.document.body.children.length, 1);
   Object.defineProperty(toast(), 'offsetWidth', {get() {throw new Error('toast 不应强制重排');}});

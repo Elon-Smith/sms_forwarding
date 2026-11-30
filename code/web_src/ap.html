@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>WiFi 配网 · SMS Forwarding</title>
+<title>WiFi 配网 · 双卡短信转发器</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%2222%2028%20210%20210%22%3E%3Cstyle%3Esvg%7Bcolor%3A%23111%7D%40media%28prefers-color-scheme%3Adark%29%7Bsvg%7Bcolor%3Awhite%7D%7D%3C%2Fstyle%3E%3Cg%20fill%3D%22none%22%20stroke%3D%22currentColor%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%0A%20%20%20%20%20%20%20%20%20%20%3Cpath%20d%3D%22M73%2042%20H183%20C204%2042%20219%2057%20219%2080%20V146%20C219%20169%20203%20184%20180%20184%20H113%20L72%20216%20V184%20H73%20C50%20184%2035%20168%2035%20145%20V81%20C35%2058%2050%2042%2073%2042Z%22%20stroke-width%3D%2215.8%22%2F%3E%0A%20%20%20%20%20%20%20%20%20%20%3Cpath%20d%3D%22M75%20114%20H165%22%20stroke-width%3D%2219%22%2F%3E%0A%20%20%20%20%20%20%20%20%20%20%3Cpath%20d%3D%22M138%2085%20L168%20114%20L138%20143%22%20stroke-width%3D%2219%22%2F%3E%0A%20%20%20%20%20%20%20%20%20%20%3Cpath%20d%3D%22M76%20145%20H105%22%20stroke-width%3D%2210%22%20opacity%3D%220.7%22%2F%3E%0A%20%20%20%20%20%20%20%20%3C%2Fg%3E%3C%2Fsvg%3E">
 <style>
 :root{color-scheme:light dark;--bg:#f4f6f8;--surface:#fff;--ink:#191d24;--muted:#5c6573;--border:#d8dde4;--soft:#f6f8fa;--focus:#b07208;--button:#191d24;--button-text:#fff}
@@ -38,7 +38,7 @@ button.sec{background:var(--soft);border-color:var(--border);color:var(--ink);wi
 button.reveal{position:absolute;right:1px;top:1px;min-height:42px;width:60px;margin:0;padding:0;border:0;background:transparent;color:var(--muted);font-size:13px}
 .hint{font-size:12px;color:var(--muted);margin:6px 0 0;overflow-wrap:anywhere}
 .foot{margin:14px 0 0;font-size:12px;color:var(--muted)}
-.msg{margin-top:14px;padding:10px 12px;border:1px solid transparent;border-radius:6px;font-size:13px;display:none;white-space:pre-line;overflow-wrap:anywhere}
+.msg{margin-top:14px;padding:10px 12px;border:1px solid transparent;border-radius:6px;font-size:13px;line-height:1.65;display:none;white-space:pre-line;overflow-wrap:anywhere;-webkit-user-select:text;user-select:text}
 .msg.show{display:block}
 .msg.info{background:var(--soft);border-color:var(--border);color:var(--muted)}
 .msg.ok{background:#edf7f1;border-color:#cce4d4;color:#246b40}
@@ -54,79 +54,89 @@ button.reveal{position:absolute;right:1px;top:1px;min-height:42px;width:60px;mar
           <path d="M75 114 H165" stroke-width="19"/>
           <path d="M138 85 L168 114 L138 143" stroke-width="19"/>
           <path d="M76 145 H105" stroke-width="10" opacity="0.7"/>
-        </g></svg><div><div class="brand-name">SMS Forwarding</div><div class="brand-caption">短信转发器</div></div></header>
+        </g></svg><div><div class="brand-name">SMS Forwarding</div><div class="brand-caption">双卡短信转发器</div></div></header>
 <h1>连接 WiFi</h1>
-<p class="sub">连接 2.4 GHz WiFi，设置设备访问名称。</p>
+<p class="sub">让设备接入你的 WiFi（仅支持 2.4 GHz）。完成后热点会自动关闭。</p>
 <form onsubmit="save();return false">
 <label for="ssid">WiFi 名称</label>
 <div class="row">
-<input id="ssid" type="text" placeholder="输入或扫描 WiFi 名称" autocomplete="off" autocapitalize="off" spellcheck="false">
+<input id="ssid" type="text" placeholder="输入或扫描 WiFi 名称" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
 <button class="sec" id="scanBtn" type="button" onclick="scan()">扫描</button>
 </div>
-<select id="sel" aria-label="附近的网络" hidden><option value="">扫描并选择 WiFi</option></select>
+<select id="sel" aria-label="附近的 WiFi" hidden><option value="">扫描并选择 WiFi</option></select>
 <div class="field"><label for="pass">WiFi 密码</label>
-<div class="password"><input id="pass" type="password" placeholder="输入网络密码" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="reveal" id="passToggle" type="button" aria-label="显示 WiFi 密码" aria-pressed="false" onclick="togglePassword()">显示</button></div>
-<p class="hint">开放网络可留空。</p>
+<div class="password"><input id="pass" type="password" placeholder="输入 WiFi 密码" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"><button class="reveal" id="passToggle" type="button" aria-label="显示 WiFi 密码" aria-pressed="false" onclick="togglePassword()">显示</button></div>
+<p class="hint">8–63 位；无密码的开放网络请留空。</p>
 </div>
-<div class="field"><label for="mdnsHost">设备名称（mDNS）</label>
-<div class="hostname"><input id="mdnsHost" type="text" value="sms" placeholder="sms" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="mdnsPreview mdnsHint"><span aria-hidden="true">.local</span></div>
+<div class="field"><label for="mdnsHost">访问名称（可选）</label>
+<div class="hostname"><input id="mdnsHost" type="text" value="sms" placeholder="sms" maxlength="32" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="mdnsPreview mdnsHint"><span aria-hidden="true">.local</span></div>
 <p class="hint" id="mdnsPreview">访问地址：http://sms.local</p>
-<p class="hint" id="mdnsHint">字母、数字或连字符，最多 32 字符。</p></div>
+<p class="hint" id="mdnsHint">字母、数字或连字符，最多 32 个字符。部分安卓手机打不开 .local 地址，此时请使用连接成功后显示的 IP 地址。</p></div>
 <button id="saveBtn" type="submit">保存并连接</button>
 </form>
 <div class="msg" id="msg" role="status" aria-live="polite"></div>
-<p class="foot">连接成功后显示访问地址，并自动关闭热点。</p>
+<p class="foot">连接成功后本页会显示设备地址，请记下或截图后再离开本页。</p>
 </main>
 <script>
 function $(i){return document.getElementById(i)}
+var LOGIN_HINT='登录账号 admin，默认密码 admin123（登录后请在“系统设置”中修改）。';
 function togglePassword(){var p=$('pass'),b=$('passToggle');var visible=p.type==='password';p.type=visible?'text':'password';b.textContent=visible?'隐藏':'显示';b.setAttribute('aria-pressed',visible?'true':'false');b.setAttribute('aria-label',visible?'隐藏 WiFi 密码':'显示 WiFi 密码')}
 function show(cls,text){var m=$('msg');m.className='msg show '+cls;m.textContent=text}
 function clearSel(text){var s=$('sel');var o=document.createElement('option');o.value='';o.textContent=text;s.replaceChildren(o)}
+function signalText(rssi){return rssi>=-60?'信号强':(rssi>=-75?'信号中':'信号弱')}
+function jsonOf(r){if(r&&r.ok===false)throw new Error('HTTP '+r.status);return r.json()}
 function scan(){
 var b=$('scanBtn');b.disabled=true;b.textContent='扫描中';
 $('sel').hidden=false;clearSel('扫描中…');
-fetch('/wifiscan?_='+Date.now(),{cache:'no-store'}).then(function(r){return r.json()}).then(function(a){
+fetch('/wifiscan?_='+Date.now(),{cache:'no-store'}).then(jsonOf).then(function(a){
 var s=$('sel');
-if(!a||!a.length){clearSel('未发现 WiFi');return}
+if(!a||!a.length){clearSel('未发现 WiFi（仅支持 2.4 GHz）');return}
 a.sort(function(x,y){return y.rssi-x.rssi});
-var o=document.createElement('option');o.value='';o.textContent='共 '+a.length+' 个，请选择';
+var o=document.createElement('option');o.value='';o.textContent='发现 '+a.length+' 个 WiFi，请选择';
 s.replaceChildren(o);
-a.forEach(function(w){var e=document.createElement('option');e.value=w.ssid;e.textContent=(w.ssid||'(隐藏网络)')+'，'+w.rssi+' dBm'+(w.enc?'，加密':'，开放');s.appendChild(e)});
+a.forEach(function(w){var e=document.createElement('option');e.value=w.ssid;e.textContent=(w.ssid||'(隐藏网络)')+' · '+signalText(w.rssi)+(w.enc?' · 加密':' · 开放');s.appendChild(e)});
 }).catch(function(){clearSel('扫描失败，请重试')}).finally(function(){b.disabled=false;b.textContent='扫描'});
 }
 $('sel').onchange=function(){if(this.value){$('ssid').value=this.value;$('pass').focus()}};
 var poll=null,timer=null;
-var mdnsEdited=false,savedMdnsHost='sms';
+var mdnsEdited=false,savedMdnsHost='sms',savedSsid='';
 function updateMdnsPreview(){var host=$('mdnsHost').value.trim().toLowerCase()||'sms';$('mdnsPreview').textContent='访问地址：http://'+host+'.local'}
 $('mdnsHost').oninput=function(){mdnsEdited=true;updateMdnsPreview()};
 // 回填已有名称，迟到的请求不得覆盖用户正在编辑或已提交的名称。
-fetch('/apstatus?_='+Date.now(),{cache:'no-store'}).then(function(r){return r.json()}).then(function(d){if(!mdnsEdited&&!$('saveBtn').disabled&&d.mdnsHost){$('mdnsHost').value=d.mdnsHost;savedMdnsHost=d.mdnsHost;updateMdnsPreview()}}).catch(function(){});
+fetch('/apstatus?_='+Date.now(),{cache:'no-store'}).then(jsonOf).then(function(d){if(!mdnsEdited&&!$('saveBtn').disabled&&d.mdnsHost){$('mdnsHost').value=d.mdnsHost;savedMdnsHost=d.mdnsHost;updateMdnsPreview()}}).catch(function(){});
 function save(){
 if($('saveBtn').disabled)return;
 var ssid=$('ssid').value.trim();
 if(!ssid){show('err','请输入 WiFi 名称');return}
+var pass=$('pass').value;
+// WPA/WPA2 口令为 8–63 位，或 64 位十六进制密钥；开放网络留空
+if(pass&&(pass.length<8||(pass.length>63&&!(pass.length===64&&/^[0-9a-fA-F]+$/.test(pass))))){show('err','WiFi 密码应为 8–63 位（开放网络请留空）。');$('pass').focus();return}
 var host=$('mdnsHost').value.trim().toLowerCase()||'sms';
-if(!/^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/.test(host)){show('err','设备名称需为 1–32 个字母、数字或连字符，首尾不能是连字符。');$('mdnsHost').focus();return}
+if(!/^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/.test(host)){show('err','访问名称需为 1–32 个字母、数字或连字符，首尾不能是连字符。');$('mdnsHost').focus();return}
 var b=$('saveBtn');b.disabled=true;b.textContent='连接中…';
 mdnsEdited=true;
-savedMdnsHost=host;
-var body='ssid='+encodeURIComponent(ssid)+'&pass='+encodeURIComponent($('pass').value)+'&mdnsHost='+encodeURIComponent(host);
-fetch('/wificonfig',{method:'POST',cache:'no-store',headers:{'Content-Type':'application/x-www-form-urlencoded','X-SMS-CSRF':'1'},body:body}).then(function(r){return r.json()}).then(function(d){
+savedMdnsHost=host;savedSsid=ssid;
+var body='ssid='+encodeURIComponent(ssid)+'&pass='+encodeURIComponent(pass)+'&mdnsHost='+encodeURIComponent(host);
+fetch('/wificonfig',{method:'POST',cache:'no-store',headers:{'Content-Type':'application/x-www-form-urlencoded','X-SMS-CSRF':'1'},body:body}).then(jsonOf).then(function(d){
 if(!d.success){show('err',d.message||'配置无效');b.disabled=false;b.textContent='保存并连接';return}
 if(d.mdnsHost){savedMdnsHost=d.mdnsHost;$('mdnsHost').value=d.mdnsHost;updateMdnsPreview()}
-show('info','已保存，正在连接 '+ssid+' …\n切换信道时本页可能短暂断开，会自动恢复，请稍候。');
+show('info','已保存，正在连接 '+ssid+' …\n连接过程中手机可能与热点短暂断开，请停留在本页等待结果。');
 startPoll();
-}).catch(function(){show('info','已提交，正在连接…请稍候。');startPoll()});
+}).catch(function(){show('info','已提交，正在连接…\n请停留在本页等待结果。');startPoll()});
 }
 function startPoll(){
 if(poll)clearInterval(poll);
-var tries=0;
+var tries=0,reached=0;
 poll=setInterval(function(){
 tries++;
-fetch('/apstatus?_='+Date.now(),{cache:'no-store'}).then(function(r){return r.json()}).then(function(d){
+fetch('/apstatus?_='+Date.now(),{cache:'no-store'}).then(jsonOf).then(function(d){
+reached++;
 if(d.connected&&d.ip){done(d.ip,d.mdnsHost||savedMdnsHost);return}
 }).catch(function(){}).finally(function(){
-if(poll&&tries>=24){clearInterval(poll);poll=null;show('err','连接超时，请确认 WiFi 密码是否正确后重试。');var b=$('saveBtn');b.disabled=false;b.textContent='重新连接'}
+if(poll&&tries>=24){clearInterval(poll);poll=null;
+// 区分“设备有回复但没连上”和“手机已连不上设备热点”，给出对应的排查方向
+show('err',reached?'连接超时：设备未能连上该 WiFi。\n请确认 WiFi 名称和密码正确，且路由器已开启 2.4 GHz，然后重试。':'连接超时：手机与设备热点的连接已中断。\n请确认手机仍连接着以 SMS-Forwarder 开头的热点，然后重试。');
+var b=$('saveBtn');b.disabled=false;b.textContent='重新连接'}
 });
 },1500);
 }
@@ -134,10 +144,14 @@ function done(ip,host){
 if(poll){clearInterval(poll);poll=null}
 var b=$('saveBtn');b.disabled=true;b.textContent='已连接';
 var addresses='http://'+ip+' 或 http://'+(host||savedMdnsHost)+'.local';
-var n=15;
-show('ok','已连接，请通过 '+addresses+' 进入控制台。\n配网热点将在 '+n+' 秒后自动关闭。');
+var back=savedSsid?'把手机切回 WiFi「'+savedSsid+'」':'把手机切回你的 WiFi';
+// 设备连上后保留热点约 20 秒让本页显示地址；热点关闭前访问新地址仍会回到本页
+var n=20;
+var head='已连接！控制台地址：'+addresses+'\n'+LOGIN_HINT+'\n建议截图保存本页。';
+function pending(){return head+'\n配网热点将在 '+n+' 秒后自动关闭，之后请'+back+'，再打开上述地址。'}
+show('ok',pending());
 if(timer)clearInterval(timer);
-timer=setInterval(function(){n--;var m=$('msg');if(!m)return;if(n>0){m.textContent='已连接，请通过 '+addresses+' 进入控制台。\n配网热点将在 '+n+' 秒后自动关闭。'}else{m.textContent='配网热点已关闭。请连接你的 WiFi，访问 '+addresses+' 进入控制台。';clearInterval(timer)}},1000);
+timer=setInterval(function(){n--;var m=$('msg');if(!m)return;if(n>0){m.textContent=pending()}else{m.textContent='配网热点已关闭。请'+back+'，访问 '+addresses+' 进入控制台。\n'+LOGIN_HINT;clearInterval(timer)}},1000);
 }
 </script>
 </body>

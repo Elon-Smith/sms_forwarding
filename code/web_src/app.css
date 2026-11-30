@@ -122,8 +122,9 @@
     :where(a, button, summary, input, select, textarea):focus-visible { outline: 2px solid var(--amber); outline-offset: 3px; }
     .btn-secondary { background: var(--canvas-soft); color: var(--ink); box-shadow: none; }
     .btn-secondary:hover { background: var(--canvas-soft); color: var(--amber); border-color: var(--amber-dim); }
-    .btn-danger { background: var(--canvas-soft); color: var(--ink); border-color: var(--hairline-strong); }
-    .btn-danger:hover { background: var(--canvas-soft); color: var(--error); border-color: var(--error); }
+    /* 危险操作默认即显示红色：手机没有 hover，不能只靠悬停区分删除/恢复出厂 */
+    .btn-danger { background: var(--canvas-soft); color: var(--error); border-color: rgba(184,78,50,0.45); }
+    .btn-danger:hover { background: rgba(184,78,50,0.06); color: var(--error); border-color: var(--error); }
     .btn-sm { padding: 5px 9px; font-size: 11px; border-radius: var(--radius-sm); }
     .btn-block { width: 100%; justify-content: center; }
     .btn-save { padding: 9px 18px; font-size: 13px; margin-top: 4px; margin-bottom: 14px; }   /* 与卡片 14px 间距统一 */
@@ -427,6 +428,8 @@
 
     /* 转发规则测试器 */
     .rule-tester { margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--hairline-strong); }
+    .at-bar .rt-from { flex: 0 0 150px; }
+    .inbox-scope { width: auto; padding: 6px 10px; font-size: 12px; }
 
     /* Responsive */
     @media (max-width: 1100px) {
@@ -494,6 +497,54 @@
       *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; }
     }
 
-.sim-picker{padding:12px;display:grid;gap:6px;font-size:13px}.sim-picker select{padding:8px;border:1px solid #ccc;border-radius:6px;max-width:100%}.sim-picker small{font-size:11px;color:#555}.dual-status{white-space:pre-line;line-height:1.8;padding:16px;background:#eef5ff;border-radius:10px;margin-bottom:16px;font-size:13px}@media(max-width:768px){.sim-picker{padding:6px;font-size:11px}.sim-picker small{display:none}}
+    /* ===== 双卡：当前 SIM 选择与两卡状态条 ===== */
+    .sim-picker { padding: 12px 14px; display: grid; gap: 6px; border-bottom: 1px solid var(--hairline); }
+    .sim-picker label { font-size: 11.5px; font-weight: 600; color: var(--body); }
+    .sim-picker select { width: 100%; padding: 8px 10px; font: 600 13px/1.3 inherit; border: 1px solid var(--hairline-strong); border-radius: var(--radius-sm); background: var(--inset); color: var(--ink); cursor: pointer; }
+    .sim-picker small { font-size: 11px; line-height: 1.5; color: var(--faint); }
+    .dual-status { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 10px; margin-bottom: 14px; color: var(--mute); font-size: 12.5px; }
+    .dual-sim { display: flex; align-items: center; gap: 10px; padding: 10px 14px; min-width: 0; background: var(--canvas); border: 1px solid var(--hairline); border-radius: var(--radius-md); color: var(--body); text-decoration: none; }
+    .dual-sim.current { border-color: var(--ink); }
+    .dual-sim b { font: 700 12.5px/1 var(--mono); color: var(--ink); }
+    .dual-sim .dot { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
+    .dual-sim .dot.ok { background: #5CB585; }
+    .dual-sim .dot.wait { background: var(--amber); }
+    .dual-sim .dot.bad { background: #DC6E4E; }
+    .dual-sim .state { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .dual-sim .meta { margin-left: auto; flex: 0 0 auto; color: var(--faint); font-size: 11.5px; white-space: nowrap; }
 
-@media(max-width:768px){.sim-picker{position:fixed;top:8px;right:12px;z-index:80;padding:5px 8px;border-radius:8px;background:var(--card-bg,#fff);box-shadow:0 1px 8px #0002}.sim-picker label{display:none}.sim-picker select{padding:5px;font-size:12px}.main{padding-top:56px}}
+    /* ===== 手机端(≤700px)：导航带文字、顶部固定当前 SIM 条、足够的触控尺寸 ===== */
+    @media (max-width: 700px) {
+      :root { --sidebar-w: 58px; }
+      .sidebar { width: 58px; }
+      .sidebar-nav { padding: 8px 4px; }
+      .sidebar-nav a { flex-direction: column; justify-content: center; gap: 3px; min-height: 52px; padding: 7px 2px; text-align: center; }
+      .sidebar-nav a span:not(.ico) { display: block; font-size: 10px; line-height: 1.2; font-weight: 500; }
+      .sidebar-nav a[data-panel="settings"] { margin-top: 8px; }
+      .main { margin-left: 58px; width: calc(100% - 58px); padding: 64px 12px 18px; }
+      .sim-picker { position: fixed; top: 0; left: 58px; right: 0; z-index: 90; height: 52px; display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--canvas); border-bottom: 1px solid var(--hairline); }
+      .sim-picker label { flex: 0 0 auto; font-size: 12px; }
+      .sim-picker select { flex: 1; width: auto; max-width: 240px; padding: 6px 10px; font-size: 16px; }
+      .sim-picker small { display: none; }
+      /* iOS 在输入框字号小于 16px 时聚焦会自动放大页面 */
+      .form-input, .form-select, .form-textarea, .push-channel-body input, .push-channel-body select, .push-channel-body textarea { font-size: 16px; }
+      .btn, .msg-tab, .channel-fold { min-height: 40px; }
+      .btn-sm { padding: 8px 12px; font-size: 12px; }
+      .modal-x, .msg-drawer .x, .toast-close { min-width: 44px; min-height: 44px; }
+      .modal-overlay { align-items: flex-start; padding: 12px; }
+      .modal { max-height: calc(100dvh - 24px); overflow-y: auto; padding: 18px 16px; }
+      .save-toast { top: auto; bottom: 12px; left: 70px; right: 12px; width: auto; }
+      .stat-row { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+      .stat { padding: 10px; }
+      .stat .k { font-size: 11px; letter-spacing: 0; }
+      .stat .v { font-size: 16px; }
+      .form-label, .push-channel-body label { font-size: 12.5px; }
+      .msg-chip, .schedule-tag { font-size: 11px; }
+      .msg-drawer .dh { font-size: 12px; letter-spacing: 0.04em; }
+      #panel-overview #otpHeroCard .card-body { flex-wrap: wrap; }
+      #panel-atterm.active { height: calc(100dvh - 84px); }
+      #logView { height: max(220px, calc(100dvh - 320px)); }
+      .dual-sim { padding: 9px 12px; }
+      .at-bar .rt-from { flex: 1 1 100%; }
+      .inbox-scope { flex: 1 1 auto; min-height: 40px; }
+    }
