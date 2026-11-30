@@ -225,14 +225,21 @@ bool origin_allowed(httpd_req_t* req)
 {
     if (req->method != HTTP_POST) return true;
     char csrf[8] = {};
-    if (httpd_req_get_hdr_value_str(req, "X-SMS-CSRF", csrf, sizeof(csrf)) == ESP_OK) return true;
+    esp_err_t header_err = httpd_req_get_hdr_value_str(req, "X-SMS-CSRF", csrf, sizeof(csrf));
+    if (header_err == ESP_OK) return true;
+    // 截断/读取异常不能当作缺失头放行；保留不带这些头的脚本兼容路径。
+    if (header_err != ESP_ERR_NOT_FOUND) return false;
     char sfs[24] = {};
-    if (httpd_req_get_hdr_value_str(req, "Sec-Fetch-Site", sfs, sizeof(sfs)) == ESP_OK &&
+    header_err = httpd_req_get_hdr_value_str(req, "Sec-Fetch-Site", sfs, sizeof(sfs));
+    if (header_err != ESP_OK && header_err != ESP_ERR_NOT_FOUND) return false;
+    if (header_err == ESP_OK &&
         strcasecmp(sfs, "cross-site") == 0) {
         return false;
     }
     char origin[160] = {};
-    if (httpd_req_get_hdr_value_str(req, "Origin", origin, sizeof(origin)) != ESP_OK) return true;
+    header_err = httpd_req_get_hdr_value_str(req, "Origin", origin, sizeof(origin));
+    if (header_err == ESP_ERR_NOT_FOUND) return true;
+    if (header_err != ESP_OK) return false;
     if (strcmp(origin, "null") == 0) return false;  // 沙箱 iframe 等匿名来源
     const char* host_part = origin;
     const char* scheme_end = strstr(origin, "://");
@@ -3109,8 +3116,8 @@ bool sched_run_action(const IdfSchedRunView& cfg,
             std::string body = t.payload.empty() ? ("定时提醒触发：" + label) : t.payload;
             std::string ts = format_epoch_local(now, cfg.tzOffsetMin);
             int pushed = idf_push_enqueue_notify(label.c_str(), body.c_str(), ts.c_str());
-            bool email = cfg.emailEnabled && cfg.emailConfigured;
-            if (email) idf_push_enqueue_email(label.c_str(), body.c_str());
+            bool email = cfg.emailEnabled && cfg.emailConfigured &&
+                         idf_push_enqueue_email(label.c_str(), body.c_str());
             if (pushed > 0 || email) {
                 char buf[96];
                 snprintf(buf, sizeof(buf), "提醒已入队: %d 个推送通道%s", pushed, email ? " + 邮件" : "");

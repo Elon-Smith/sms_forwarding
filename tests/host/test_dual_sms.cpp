@@ -39,5 +39,10 @@ int main(){
  for(int i=0;i<10;++i)one.enqueue_index(i,10);
  assert(one.s_index_count==one.INDEX_QUEUE_MAX && one.s_backfill_pending);
  two.enqueue_index(7,20);int idx;int64_t when;assert(two.pop_index(idx,when)&&idx==7&&when==20);
+ SmsFixture timeout;timeout.handle_decoded_pdu(part("partial",1));clock_us+=SmsFixture::CONCAT_TIMEOUT_US+1;timeout.expire_concat_slots();
+ assert(timeout.delivered.size()==1&&timeout.delivered[0].find("partial")!=std::string::npos&&timeout.delivered[0].find("缺失分段")!=std::string::npos);
+ SmsFixture full;for(int i=0;i<6;++i){auto sms=part("saved",1);sms.concat[0]=100+i;full.handle_decoded_pdu(sms);++clock_us;}
+ assert(full.delivered.size()==1&&full.delivered[0].find("缺失分段")!=std::string::npos);
+ SmsFixture reuse;reuse.handle_decoded_pdu(part("old",1));reuse.handle_decoded_pdu(part("new",1));reuse.handle_decoded_pdu(part("end",2));assert(reuse.delivered.back()=="newend");
  puts("dual SMS assembly, identical ref/content, dedupe, queue full and card replacement passed");
 }

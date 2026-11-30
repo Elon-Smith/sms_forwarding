@@ -4,6 +4,8 @@ Fork：<https://github.com/Elon-Smith/sms_forwarding>。默认分支 `codex/upst
 
 初次配置验证见 [2026-10-18 验证记录](upstream_sync_validation_20261018.md)。
 
+每次同步同时执行[离线回归与修复维护流程](regression_and_upstream_fixes.md)：逐项判定修复需要保留、已由上游修复或需重新适配，并更新功能矩阵。已有阻断项不得通过删除测试、标记预期失败或跳过 SDK 检查来解除。2026-10-18 的 RG-005 暂缓修复，候选检查预期失败。
+
 ## 当前版本与回退
 
 同步配置前已保存当前修正，回退标签为 `codex/dual-idf555-before-sync-20261018`，提交 `30af225867f643b1bc832e3b1be9a1c741850610`。硬件验收仍未完成。工作区外保留经验证的 Git bundle、当时固件和 SHA-256 清单；原始日志、号码、凭据、Flash 备份不上传。

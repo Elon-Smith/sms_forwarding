@@ -492,8 +492,10 @@ static std::string url_decode_component(const std::string& value)
 static bool is_integer_literal(const std::string& value)
 {
     if (value.empty()) return false;
-    size_t i = (value[0] == '-' || value[0] == '+') ? 1 : 0;
+    // JSON 整数不接受前导 + 或多位前导 0；不合法的数字保留为字符串。
+    size_t i = value[0] == '-' ? 1 : 0;
     if (i >= value.size()) return false;
+    if (value[i] == '0' && i + 1 < value.size()) return false;
     for (; i < value.size(); ++i) {
         if (!isdigit(static_cast<unsigned char>(value[i]))) return false;
     }

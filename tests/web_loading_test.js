@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const selectedSim = process.env.TEST_SIM || '1';
 
 function deferred() {
   let resolve, reject;
@@ -21,15 +22,16 @@ function setup() {
   }
   elements.panelHost = new Element('main');
   const c = {
-    console, Date, Promise, URLSearchParams, AbortController,
+    console, Date, Promise, URL, URLSearchParams, AbortController,
     document: {
       hidden: false, querySelectorAll: () => [], querySelector: () => null, addEventListener() {},
       getElementById: id => elements[id] || null,
       createElement: tag => new Element(tag), createDocumentFragment: () => new Element('#fragment')
     },
-    location: { hash: '#overview' }, addEventListener() {},
+    location: { hash: '#overview', search: '?sim=' + selectedSim, href: 'http://device/?sim=' + selectedSim }, addEventListener() {},
     setTimeout: () => 1, clearTimeout() {}, setInterval() {}, clearInterval() {},
     fetch(url, options) {
+      assert.equal(new URL(url, c.location.href).searchParams.get('sim'), selectedSim);
       const d = deferred(); requests.push({ url, options, ...d }); return d.promise;
     }
   };

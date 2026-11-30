@@ -233,7 +233,7 @@ int PDU::utf8_to_packed7bit(const char *utf8, char *pdu, int *septets, int udhsi
   int r;
   int w;
   int len7bit;
-  char gsm7bit[MAX_SMS_LENGTH_7BIT + 2]; // allow for overflow
+  char gsm7bit[MAX_SMS_LENGTH_7BIT + 2] = {}; // 尾字节参与打包，必须以 0 填充
 
   /* Start by converting the UTF8-string to a GSM7 string */
   len7bit = convert_utf8_to_gsm7bit(utf8, gsm7bit, udhsize, bufferSize);
@@ -246,7 +246,8 @@ int PDU::utf8_to_packed7bit(const char *utf8, char *pdu, int *septets, int udhsi
   w = 0;
   while (r < len7bit)
   {
-    pdu[w] = ((gsm7bit[r] >> (w % 7)) & 0x7F) | ((gsm7bit[r + 1] << (7 - (w % 7))) & 0xFF);
+    pdu[w] = ((static_cast<unsigned char>(gsm7bit[r]) >> (w % 7)) & 0x7F) |
+             ((static_cast<unsigned char>(gsm7bit[r + 1]) << (7 - (w % 7))) & 0xFF);
     if ((w % 7) == 6)
       r++;
     r++;
