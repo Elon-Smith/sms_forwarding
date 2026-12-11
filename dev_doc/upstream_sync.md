@@ -8,7 +8,7 @@ Fork：<https://github.com/Elon-Smith/sms_forwarding>。默认分支 `codex/upst
 
 ## 当前版本与回退
 
-同步配置前已保存当前修正，回退标签为 `codex/dual-idf555-before-sync-20261018`，提交 `30af225867f643b1bc832e3b1be9a1c741850610`。硬件验收仍未完成。工作区外保留经验证的 Git bundle、当时固件和 SHA-256 清单；原始日志、号码、凭据、Flash 备份不上传。
+2026-12-11 手动同步上游 1.1.8 前的回退标签为 `codex/dual-before-sync-1.1.8-20261211`（提交 `3b25913`）。更早的同步配置前回退标签为 `codex/dual-idf555-before-sync-20261018`，提交 `30af225867f643b1bc832e3b1be9a1c741850610`。硬件验收仍未完成。工作区外保留经验证的 Git bundle、当时固件和 SHA-256 清单；原始日志、号码、凭据、Flash 备份不上传。
 
 需要回退源码时，从该标签建立新分支；不强制覆盖工作分支。固件回退必须另行确认设备、分区和配置兼容性，本流程不执行烧录。旧本地工程仍保留，不从其导入代码或配置。
 
@@ -41,3 +41,42 @@ Fork：<https://github.com/Elon-Smith/sms_forwarding>。默认分支 `codex/upst
 GitHub 定时任务可能延迟；公开仓库连续 60 天无活动时可能自动停用。可到“检查上游更新”页面查看最近运行时间、重新启用或手动运行。Fork 的 Actions、Issues 和工作流创建 PR 权限必须开启；不要将默认分支改回未包含本流程的 `master`。
 
 本流程的定时检测不依赖本机或 Codex 在线。暂停更新提醒可在 Actions 禁用“检查上游更新”，不会修改源码或设备。
+
+## 长期同步策略
+
+收到 `upstream-sync` 提醒后一周内分诊，打开提醒里的 compare 链接，二选一：
+
+- **自动路径**：没有碰到 `tools/upstream_sync.py` 的 PROTECTED 文件，也没有与下文“本地分叉清单”冲突时，按上面的“日常操作”在 Actions 中批准，由流程生成草稿 PR 和候选包。
+- **手动路径**：碰到保护文件（构建、CI、SDK 补丁、分区、`sdkconfig.defaults`）、存在冲突，或上游引入 SDK / 分区 / 存储格式变化时，按下一节在本地处理。
+
+不向上游回馈修复（2026-12-11 用户决定）。本地修复每次同步时都要按台账逐项判定。
+
+### 手动同步路径
+
+1. 在当前双模组 HEAD 上打回退标签 `codex/dual-before-sync-<版本>-<日期>`，然后 `git fetch upstream`。
+2. 从 HEAD 建 `codex/sync-upstream-<版本>`，执行 `git -c merge.conflictstyle=diff3 merge --no-ff --no-commit <获准 SHA>`。不使用 ours/theirs 自动选择。
+3. 按模块解决冲突，顺序是：构建与配置 → 只有上游改动的组件 → 双方都改过的组件 → 网页 → 测试。`code/web_assets.cpp` 不手工合并，用 `python tools/build_web_assets.py` 重新生成。
+4. **重点检查自动合并的部分**：上游按 IDF 6.x 开发，可能删除 `ESP_IDF_VERSION < 6` 分支（2026-12-11 删过 SMTP 的 `ctr_drbg`）。合并后先 `grep ESP_IDF_VERSION`，再和 HEAD 比对。
+5. 上游新增的单卡接口调用（无卡号的 `idf_*` 重载固定指向 SIM1），必须改成显式传卡号。
+6. 接入上游新测试（`tools/test_all.py`），按台账逐项判定 RG 项；全量回归在 SDK 阶段必须零跳过。
+7. 用独立 5.5.5 SDK 做诊断构建并审计，检查 OTA 槽余量。
+8. 更新 `upstream.lock.json`、台账和本文件的分叉清单，按模块提交。
+9. 推送、开 PR、在提醒 Issue 留言或关闭它，都要先经用户确认。
+
+### 本地分叉清单（合并时对照）
+
+| 区域 | 本地改动 | 理由 |
+| --- | --- | --- |
+| `components/idf_board` | 双卡引脚表、编译期校验、C3 专用 | 两路 UART；UART0 归 SIM2 |
+| `main/Kconfig.projbuild`、`sdkconfig.defaults.esp32c3` | 新增 `SMS_MODEM2_*` | 上游只有单模组引脚 |
+| `sdkconfig.defaults`、`CMakeLists.txt` | USB Serial/JTAG 控制台、IRAM/flash 放置、5.5.5 版本检查、项目名 `sms_forwarding_dual` | 双 UART 与固定 SDK |
+| `tools/idf.ps1`、`.github/workflows/*` | `build/idf5.5.5`、`--no-ccache`、候选构建与批准流程 | 固定 5.5.5，审计可复现 |
+| `idf_modem` | `ModemInstance` 按卡封装、命令队列、事务代际 | 两路模组互不影响 |
+| `idf_sms` | `SmsInstance` 按卡封装、换卡代际、`SPstart` 复位 | 跨卡隔离；RG-006 关联 |
+| `idf_inbox` | blob v2 末尾带卡号和 ICCID，按卡过滤和删除 | 收件箱区分来源卡 |
+| `idf_push` | `[SIMx]` 标记、按卡接收号码、开机续传按原卡；保留 IDF 5.x STARTTLS 随机源 | 通知区分来源卡；5.5.5 的 TLS |
+| `idf_config` | `modem2` 配置区、`ConfigTransaction`、`sim2.` 导入前缀、RG-011/012 | 双卡配置与计费标记安全 |
+| `idf_web`、`code/web_src` | `?sim=` 选卡、按卡接口、面向最终用户的文案 | 双卡页面 |
+| `idf_esim`、`idf_lpa` | 所有 ES10/会话/重启等待都带卡号；`mbedtls_sha256` 替代 PSA | 双卡 eSIM；Mbed TLS 3.x |
+| `idf_network` | TLS 会话串行化 | 双卡并发推送时控制内存峰值 |
+| 测试 | `test_dual_*`、`tests/host/*` 适配层、`regression_matrix.json` | 双卡回归与 Windows 主机 |

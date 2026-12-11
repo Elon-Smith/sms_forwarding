@@ -1,10 +1,10 @@
 # 离线回归与上游修复维护台账
 
-更新日期：2026-11-30。唯一工程：`D:\Workspace\SMS-Forwarder`（原 `SMS-Forwarder-C3-upstream-dual`）。2026-11-30 本轮记录见文末“2026-11-30 稳定性与界面整理”。
+更新日期：2026-12-11。唯一工程：`D:\Workspace\SMS-Forwarder`（原 `SMS-Forwarder-C3-upstream-dual`）。最新一轮见文末“2026-12-11 上游 1.1.8 同步”；2026-11-30 的记录见“2026-11-30 稳定性与界面整理”。
 
 ## 当前结论
 
-**离线总回归未通过：40 组中 39 组通过，1 组阻断失败（RG-005）。** 用户明确选择“暂不修改，保留阻断项”，因此管理员短信生产行为未修改，测试保持真实失败，退出码为 1。不能宣称全部功能正常，也不能将本次诊断镜像作为通过回归的候选。
+**离线总回归未通过：44 组中 43 组通过，1 组阻断失败（RG-005）。**（2026-12-11 合入上游 1.1.8 后；此前为 40 组中 39 组通过。） 用户明确选择“暂不修改，保留阻断项”，因此管理员短信生产行为未修改，测试保持真实失败，退出码为 1。不能宣称全部功能正常，也不能将本次诊断镜像作为通过回归的候选。
 
 SDK／交付／同步专项 25 项通过、零跳过；网页生成资源一致。原生 ESP-IDF 5.5.5 构建及环境审计通过。此次未烧录、未连接设备、未发送真实短信或外部通知、未执行真实 eSIM 操作、未触发云端 CI。原工程保留。硬件验收仍为 `hardware_acceptance=false`；原有 `CANDIDATE_HARDWARE_PENDING` 状态不得提升。
 
@@ -213,3 +213,67 @@ powershell -ExecutionPolicy Bypass -File tools/idf.ps1 build -IdfPath D:\dev\sms
 已核实但本轮按用户决定未修改（模组核心逻辑，需实机验证后再处理）：任意 AT 命令超时都会硬重启对应模组（如 SIM 存储短信很多时 `CMGL` 轮询超时可能反复重启）；跨任务命令最长约 5 秒才被模组任务处理；命令未真正执行（队列满/eSIM 会话占用）也会触发发短信前的硬重启；长短信分段过期时残段被静默丢弃；BOOT 长按开启的热点在未提交时不会自动关闭。另：2026-10-15 的 12 小时采样在开始约 3 分钟后全部请求失败（先 URLError、后 RemoteDisconnected），现有记录不足以判定是设备 HTTP 服务还是电脑网络所致，需在实机重新采样。
 
 验证（2026-11-30，未连接设备）：`tools/test_all.py` 40 组中 38 组通过，`admin_generation`（RG-005，暂缓）按预期失败，`sdk_and_delivery` 在无 SDK 阶段为 PARTIAL；随后以独立 SDK 副本运行 `tools/test_sdk_suite.py --require-sdk` 25 项全部通过、零跳过。`tools/idf.ps1 build`（SDK 副本 `D:\dev\sms-sdk-idf-v5.5.5`，已打仓库补丁）编译通过，`verify_build` PASS（1007 编译单元），应用镜像 `0x1522e0`，OTA 槽剩余 `0x4dd20`（约 19%），本工程源码无新增编译警告。网页在 375×812 预览下检查了配网页、概览、收发短信和系统设置。未烧录、未实测。
+
+## 2026-12-11 上游 1.1.8 同步（手动路径）
+
+上游 `MineSunshineone/sms_forwarding` 从 `d4271d46` 前进到 `b7e7ebb7`（1.1.8，2 个提交）。改动涉及 `CMakeLists.txt`、`sdkconfig.defaults`、`tools/idf.ps1` 和 `.github/workflows/`，这些都是同步脚本的保护文件；另有 38 个文件双方都改过。因此本轮不走 Actions 批准流程，按[手动路径](upstream_sync.md#手动同步路径)在本地分支 `codex/sync-upstream-1.1.8` 合并（基点 `3b25913`，回退标签 `codex/dual-before-sync-1.1.8-20261211`）。版本号改为 `1.1.8-dual.1`。没有推送，没有创建 PR，没有烧录，也没有接触设备。
+
+### 采纳的上游改动
+
+| 上游内容 | 双卡适配 |
+| --- | --- |
+| PDU 解码（#42）：非文本/控制短信返回 `NonText`，照常确认、删除；截断或解码忙时走存储补收 | 并入按卡的 `SmsInstance`，在每个失败分支复位 `SPstart` |
+| 收件箱四种状态（待处理 / 已转发 / 已丢弃 / 失败）、正文上限 512B、开机续传（#41） | 存储布局沿用本地 v2（末尾带卡号和 ICCID），第 2 字节改存状态，不升版本号。旧 v1/v2 数据里 0 读作待处理、1 读作已转发。开机续传**按条目自带的卡号**入队；没有卡号的旧条目标记为失败，不再续传 |
+| 已发信记录可删除（#44） | 新增 `idf_sent_delete(id, sim)`。按卡页面只能删除本卡发出的记录；网页请求带 `sim` 参数 |
+| `/status.wifiConnected`、Wi-Fi 丢失 IP 后恢复、连接卡住时主动重置（#45） | 直接采用 |
+| 引脚改用 Kconfig（#43） | `main/Kconfig.projbuild` 新增 SIM2 三个引脚，C3 默认 6/7/10；`idf_board.h` 读取 Kconfig，继续做编译期校验；仍只支持 C3 |
+| 配置并发竞态 | 本地保存全部走 `ConfigTransaction`。账号、邮件的空白回填改为在事务内读取 |
+| 保号 / 定时任务执行标记：写 NVS 失败也保留在内存 | 移植到事务版本的 `idf_config_set_keepalive_last` 和 `idf_config_set_sched_last(_if)` |
+| PIN/PUK 严格读取（不截断） | SIM2 的配置区同样使用 `read_sim_secret` |
+| 导入配置：只统计真正生效的键，并校验转发规则 | `apply_import_key` 改为返回 bool，保留 `sim2.` 前缀和本地 RG-011 的防回退 |
+| eSIM/LPA：会话改为值成员、tag 零拷贝校验、ICCID 支持十六进制、多匹配拒绝、按 `resetSeq` 等待重启完成 | 会话对象的构造函数带卡号；`resetSeq` 每个模组实例各自计数 |
+| 模组 PDU 行判定、SIM 就绪后只在需要时重新注册 | 并入每个模组实例 |
+
+### 拒绝或修正的上游改动
+
+- **SMTP STARTTLS 随机源**：上游按 IDF 6.x 删除了 `ctr_drbg` 代码，自动合并会让 5.5.5（Mbed TLS 3.6.6）上的邮件握手失败。已恢复本地 `ESP_IDF_VERSION < 6` 分支。
+- **S3 构建矩阵和 6.x 构建目录**：`build.yml` 和 `tools/idf.ps1` 保持本地 5.5.5 流程，只吸收 `menuconfig` 动作，并显式传入 `IDF_TARGET=esp32c3`。`sdkconfig.defaults.esp32s3` 保留但不使用；双卡对 S3 编译会被 `idf_board.h` 的 `#error` 拦下。
+- **单卡收件箱续传**：上游 4 参数版本固定入队到 SIM1，已改为按原卡续传。
+- **`run_authentication` 公共接口**：上游已改为内部接口，双卡重载一并删除，没有其他调用方。
+
+### RG 逐项判定
+
+| 编号 | 判定 | 说明 |
+| --- | --- | --- |
+| RG-001 | 仍需保留 | 上游新增的 `inbox_and_status_ui_test.js` 也补了 `URL` / `location`，已接入 `test_all.py` |
+| RG-002 | 仍需保留 | SDK 阶段仍要求零跳过 |
+| RG-003 | 仍需保留 | 上游没有改 Bark 参数生成 |
+| RG-004 | 仍需保留 | 上游没有改 CSRF 读取 |
+| RG-005 | 用户暂缓 | 生产逻辑未改，`admin_generation` 仍然失败、阻断候选 |
+| RG-006 | 仍需保留 | 上游重写了 PDU 解码，但没有动 GSM7 打包；本地补丁原样保留 |
+| RG-007 ～ RG-014 | 仍需保留 | 上游没有涉及；RG-011 与上游的“执行标记保留在内存”同时生效 |
+
+### 本轮环境变化
+
+- `.host-tools/ziglang` 在 2026-12-07 被改动过，缺少 `lib/std/Build/`，Zig 无法编译主机运行库，原有的本地测试也会失败。本轮没有修复它，改用机器上已有的 MSYS2 `g++` 16.2.0（`C:\msys64\ucrt64\bin`，`CXX='C:/msys64/ucrt64/bin/g++.exe -Dtimegm=_mkgmtime'`）。
+- 上游的 3 个 C++ 测试改为用 `shlex` 拆分 `CXX`，并补上 `idf_board` / `idf_network` 头文件路径、`tests/host/host_time.h`、`tests/host/stubs`（POSIX regex），以及 Mbed TLS 3.x 的 `mbedtls_sha256` 桩；同时改成调用按卡的接口签名。断言本身没有放宽。
+
+### 结果
+
+| 检查 | 结果 |
+| --- | --- |
+| 全量回归 `python -X utf8 tools/test_all.py --require-sdk` | 44 组中 43 组通过；唯一失败为 `admin_generation`（RG-005，用户暂缓），退出码 1；运行期间源码未变化 |
+| SDK / 交付 / 同步专项 | 25 项通过，0 跳过 |
+| 上游新增回归 | `pdu_decode`、`inbox_and_config_fixes`、`esim_lpa_fixes`、`inbox_and_status_ui_test` 全部通过，已接入 `test_all.py` |
+| 本地夹具适配 | `web_contracts` 增加已发信按卡删除、重发状态回滚的断言；`wifi_reconnect` 增加丢失 IP、连接卡滞重置的断言；`inbox_storage` 改为 512B 边界；`dual_push`、`dual_config`、`esim_codec`、`ota_rejection` 补齐 g++ 和新依赖 |
+| 网页资源 | 一致（`build_web_assets.py --check`） |
+| 5.5.5 原生诊断构建与审计 | 通过：1007 个编译单元，镜像身份 `sms_forwarding_dual` / `1.1.8-dual.1` / `v5.5.5-dirty`；镜像 1,390,880 字节，OTA 槽剩余 313,056 字节（18%，上次为 322,768 字节）；镜像 SHA-256 `7700a424a1e96e531c83306cea23648b11a0526decb2c1b62486be1306fdc3db` |
+| Kconfig 引脚 | 生成的配置为 SIM1 3/4/5、SIM2 6/7/10、BOOT 9，与原接线一致 |
+
+证据目录 `build/regression-20261211/`（不跟踪）：`summary.json` SHA-256 `532e29e2e89c55e1e2893e770f9658b2a323cbfa48fea9890ec78f4af3895e4c`，`results.json` SHA-256 `c2e4145cbafa5573f88a6c5e7bb1f60922990e9a27fd0e12f1dac7ef38061dc0`。RG-005 未解除，因此只做诊断构建：没有运行 `package_candidate`，没有烧录。
+
+### 兼容性与剩余边界
+
+- **首次从 1.1.7-dual.x 升级**：旧固件投递失败的条目存的也是“未转发”（0），新固件会把它们当作“待处理”，开机时按原卡重新转发一次，之后会标记为已转发或失败，不会循环。转发只走推送和邮件，不发计费短信。
+- **降级**：回到 1.1.7-dual.3 时，状态 2/3 会被读成“已转发”，不会丢数据。
+- 双卡开机续传、已发信按卡删除、Kconfig 引脚都还没有实机验证；`hardware_acceptance` 保持 false。
