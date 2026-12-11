@@ -1,12 +1,16 @@
 # 上游原生 ESP32-C3 双模组候选版
 
+> 2026-11-30：工程已迁至 `D:\Workspace\SMS-Forwarder`（旧的 `SMS-Forwarder-C3` 与 SIMGuard 工程按用户决定删除），版本 `1.1.7-dual.3`，配网热点地址改为 `192.168.4.1`。本轮修复与验证见 [问题台账](regression_and_upstream_fixes.md)。
+
+> 2026-12-11：已在本地分支 `codex/sync-upstream-1.1.8` 合入上游 1.1.8（`b7e7ebb`），版本 `1.1.8-dual.1`。两路模组引脚改由 `main/Kconfig.projbuild` 配置（C3 默认值不变），新增收件箱四种状态、开机按原卡续传、已发信按卡删除。仍只支持 ESP32-C3。详见台账“2026-12-11 上游 1.1.8 同步”。
+
 当前状态：`CANDIDATE_HARDWARE_PENDING`。已完成目标 C3 的备份、安装和部分实机验收；正常测试卡 A 卡分别在两路通过短短信、中文长短信及 HTTP 推送，异常测试卡 B 卡的短信异常随卡移动。固定镜像 12 小时采样及两张正常卡的并发验收仍待完成，不能标记为“可直接使用”。详见 [2026-10-15 实机报告](hardware_test_20261015.md)。保留旧工程和外部归档，不替换原工作目录。
 
 ## 基线和目录
 
 - 初始上游：<https://github.com/MineSunshineone/sms_forwarding/tree/d4271d46f40bca215d2fba966b83051a1a4460be>，1.1.7。当前已合入提交以 `upstream.lock.json` 为准；后续更新遵循 [批准后同步流程](upstream_sync.md)，不自动升级 SDK。
 - SDK：ESP-IDF **5.5.5**，使用适配后的 `tools/apply_idf_patches.py` 与 `patches/idf5.5.5/`；不自动升级。SDK 改动按 2026-10-15 最新指令覆盖原 6.0.2 计划。应用版本 `1.1.7-dual.2-idf555`，项目标识 `sms_forwarding_dual`。
-- 开发分支 `codex/upstream-dual-modem`。开发目录为原工程的同级目录 `SMS-Forwarder-C3-upstream-dual`；这是交付前的独立工作副本。
+- 开发分支 `codex/upstream-dual-modem`。工作目录 `D:\Workspace\SMS-Forwarder`（原 `SMS-Forwarder-C3-upstream-dual`，2026-11-30 改名）。
 - 保留 `main/`、`components/`、`code/web_src/`、上游 PDU/TLS/LPA 实现。没有迁入本地旧 Arduino/IDF 源码、凭据、适配层或配置。新增的 `idf_board` 集中板级约束，`idf_network` 串行化 TLS 资源。
 - 编译依赖由上游源码和固定 SDK 提供；没有要求安装旧工程 Arduino 库。主机测试需要 Python 3、Node.js、C++17 编译器（Linux g++/clang++，Windows 可用 Zig C++，通过 `CXX` 指定）。
 
@@ -93,7 +97,7 @@ python tools/first_install.py --port '<实际COM>' --expected-mac '<实际MAC>' 
 
 实际安装先核对 MAC/容量，再读取完整 Flash 两次，要求大小和 SHA 一致，保存备份与记录，之后写入新完整镜像并 `verify-flash`。没有使用 `erase-flash`，也不操作模组短信存储。写入完成后手动断电重启。
 
-连接 `SMS-Forwarder-XXXX` 开放配网热点，访问 `http://192.168.1.1/`，默认账号 `admin/admin123`。在网页重新配置 Wi-Fi、账号、通知通道和两卡号码备注；不导入旧凭据。两卡分别刷新型号/注册/身份状态，保持不使用的计费任务关闭。
+连接 `SMS-Forwarder-XXXX` 开放配网热点，访问 `http://192.168.4.1/`，默认账号 `admin/admin123`。在网页重新配置 Wi-Fi、账号、通知通道和两卡号码备注；不导入旧凭据。两卡分别刷新型号/注册/身份状态，保持不使用的计费任务关闭。
 
 后续 OTA 上传 `ota.bin` 并使用清单 SHA-256。应用检查 ESP-IDF 镜像有效性、项目标识 `sms_forwarding_dual` 和版本中的 `-dual.`，拒绝上游单卡镜像及错误文件后不会切换启动分区。实机已验证有效 OTA、损坏文件拒绝，以及校验和正确但项目标识错误的镜像拒绝；仍按候选版交付。
 

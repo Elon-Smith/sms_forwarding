@@ -22,7 +22,7 @@ class DeliveryTest(unittest.TestCase):
 
     def test_image_gate(self):
         image=bytearray(288);image[0]=0xe9;struct.pack_into('<H',image,12,5);struct.pack_into('<I',image,32,0xabcd5432)
-        for offset,text in [(48,b'1.1.7-dual.2-idf555'),(80,b'sms_forwarding_dual'),(144,b'v5.5.5')]:image[offset:offset+len(text)]=text
+        for offset,text in [(48,b'1.1.7-dual.3'),(80,b'sms_forwarding_dual'),(144,b'v5.5.5')]:image[offset:offset+len(text)]=text
         self.assertEqual(package.image_identity(image)['project'],'sms_forwarding_dual')
         for offset,text in [(80,b'sms_forwarding_idf'),(48,b'1.1.7'),(144,b'v6.0.2'),(144,b'v5.5.50'),(144,b'v5.5.5-unknown')]:
             bad=image.copy();bad[offset:offset+32]=text.ljust(32,b'\0')
@@ -30,7 +30,7 @@ class DeliveryTest(unittest.TestCase):
         with self.assertRaises(ValueError):package.image_identity(bytes(100))
 
     def samples(self):
-        return [{'at':i*60,'status':{'uptime':i*60+100,'freeHeap':100000,'version':'1.1.7-dual.2-idf555','firmwareElfSha256':'abc',
+        return [{'at':i*60,'status':{'uptime':i*60+100,'freeHeap':100000,'version':'1.1.7-dual.3','firmwareElfSha256':'abc',
                  'modems':[{'sim':1,'uartErrors':0},{'sim':2,'uartErrors':0}]}} for i in range(721)]
 
     def test_soak_boundaries(self):

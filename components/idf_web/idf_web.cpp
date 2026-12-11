@@ -42,6 +42,7 @@
 #include "mbedtls/base64.h"
 #include "mbedtls/md.h"
 #include "nvs.h"
+#include "sdkconfig.h"
 #include "web_assets.h"
 
 #include <stdarg.h>
@@ -60,7 +61,10 @@ public:
         BaseType_t ok = ::xTaskCreate([](void* raw) {
             Dispatch value = *static_cast<Dispatch*>(raw);
             delete static_cast<Dispatch*>(raw);
+            // 工作函数必须正常 return 而不是自行 vTaskDelete：否则其栈上的
+            // std::string/vector 等局部对象不会析构，每次运行都会泄漏堆内存。
             (value.owner->*value.worker)(value.arg);
+            vTaskDelete(nullptr);
         }, name, stack, ctx, priority, handle);
         if (ok != pdPASS) delete ctx;
         return ok;
@@ -170,6 +174,10 @@ bool read_chip_temp(float& out)
         temperature_sensor_config_t cfg = TEMPERATURE_SENSOR_CONFIG_DEFAULT(-10, 80);
         if (temperature_sensor_install(&cfg, &s_tsens) != ESP_OK ||
             temperature_sensor_enable(s_tsens) != ESP_OK) {
+            if (s_tsens) {
+                temperature_sensor_uninstall(s_tsens);
+                s_tsens = nullptr;
+            }
             s_tsens_failed = true;
             return false;
         }
@@ -225,14 +233,21 @@ bool origin_allowed(httpd_req_t* req)
 {
     if (req->method != HTTP_POST) return true;
     char csrf[8] = {};
-    if (httpd_req_get_hdr_value_str(req, "X-SMS-CSRF", csrf, sizeof(csrf)) == ESP_OK) return true;
+    esp_err_t header_err = httpd_req_get_hdr_value_str(req, "X-SMS-CSRF", csrf, sizeof(csrf));
+    if (header_err == ESP_OK) return true;
+    // 截断/读取异常不能当作缺失头放行；保留不带这些头的脚本兼容路径。
+    if (header_err != ESP_ERR_NOT_FOUND) return false;
     char sfs[24] = {};
-    if (httpd_req_get_hdr_value_str(req, "Sec-Fetch-Site", sfs, sizeof(sfs)) == ESP_OK &&
+    header_err = httpd_req_get_hdr_value_str(req, "Sec-Fetch-Site", sfs, sizeof(sfs));
+    if (header_err != ESP_OK && header_err != ESP_ERR_NOT_FOUND) return false;
+    if (header_err == ESP_OK &&
         strcasecmp(sfs, "cross-site") == 0) {
         return false;
     }
     char origin[160] = {};
-    if (httpd_req_get_hdr_value_str(req, "Origin", origin, sizeof(origin)) != ESP_OK) return true;
+    header_err = httpd_req_get_hdr_value_str(req, "Origin", origin, sizeof(origin));
+    if (header_err == ESP_ERR_NOT_FOUND) return true;
+    if (header_err != ESP_OK) return false;
     if (strcmp(origin, "null") == 0) return false;  // 沙箱 iframe 等匿名来源
     const char* host_part = origin;
     const char* scheme_end = strstr(origin, "://");
@@ -443,7 +458,8 @@ esp_err_t handle_status(httpd_req_t* req)
     body += buf;
     snprintf(buf, sizeof(buf),
              "\"smsTotal\":%u,\"lastSmsEpoch\":%u,",
-             static_cast<unsigned>(sms.total + idf_sms_get_status(2).total),
+             // 概览“累计收到”为两卡合计，与所选卡无关；避免 SIM2 页把 SIM2 计数加两次
+             static_cast<unsigned>(idf_sms_get_status(IDF_SIM1).total + idf_sms_get_status(IDF_SIM2).total),
              static_cast<unsigned>(sms.lastSmsEpoch));
     body += buf;
     snprintf(buf, sizeof(buf),
@@ -485,13 +501,14 @@ esp_err_t handle_status(httpd_req_t* req)
 
     snprintf(buf, sizeof(buf),
              "\"dataEnabled\":%s,\"emailEnabled\":%s,\"emailConfigured\":%s,"
-             "\"pushEnabled\":%s,\"pushEnabledCount\":%d,\"apMode\":%s,",
+             "\"pushEnabled\":%s,\"pushEnabledCount\":%d,\"apMode\":%s,\"wifiConnected\":%s,",
              cfg.dataEnabled ? "true" : "false",
              cfg.emailEnabled ? "true" : "false",
              cfg.emailConfigured ? "true" : "false",
              cfg.pushEnabled ? "true" : "false",
              cfg.pushEnabledCount,
-             wifi.apMode ? "true" : "false");
+             wifi.apMode ? "true" : "false",
+             wifi.staConnected ? "true" : "false");
     body += buf;
 
     json_prop(body, "ssid", wifi.staConnected ? wifi.ssid : wifi.apSsid); body += ",";
@@ -520,10 +537,17 @@ esp_err_t handle_status(httpd_req_t* req)
     json_prop(body, "imei", modem.imei); body += ",";
     json_prop(body, "iccid", modem.iccid); body += ",";
     json_prop(body, "imsi", modem.imsi);
-    snprintf(buf, sizeof(buf), ",\"modemSampleRequested\":%lu,\"modemSampleCompleted\":%lu,\"modemSampleRunning\":%s",
+    snprintf(buf, sizeof(buf), ",\"modemSampleRequested\":%lu,\"modemSampleCompleted\":%lu,\"modemSampleRunning\":%s,",
              static_cast<unsigned long>(modem.sampleRequested),
              static_cast<unsigned long>(modem.sampleCompleted), modem.sampleRunning ? "true" : "false");
     body += buf;
+#if CONFIG_IDF_TARGET_ESP32S3
+    json_prop(body, "chipModel", "ESP32-S3");
+#elif CONFIG_IDF_TARGET_ESP32C3
+    json_prop(body, "chipModel", "ESP32-C3");
+#else
+    json_prop(body, "chipModel", CONFIG_IDF_TARGET);
+#endif
     body += ",\"firmwareElfSha256\":\"";
     for (uint8_t byte : esp_app_get_description()->app_elf_sha256) { char hex[3]; snprintf(hex, sizeof(hex), "%02x", byte); body += hex; }
     body += "\"";
@@ -579,13 +603,10 @@ esp_err_t send_config_json(httpd_req_t* req)
     json_prop(body, "numberBlackList", cfg.numberBlackList); body += ",";
     json_prop(body, "forwardRules", cfg.forwardRules); body += ",";
     snprintf(buf, sizeof(buf),
-             "\"emailEnabled\":%s,\"emailConfigured\":%s,\"pushEnabled\":%s,"
-             "\"pushEnabledCount\":%d,\"modemReady\":%s,\"inboxMax\":50,",
+             "\"emailEnabled\":%s,\"emailConfigured\":%s,\"pushEnabled\":%s,",
              cfg.emailEnabled ? "true" : "false",
-              cfg.emailConfigured ? "true" : "false",
-              cfg.pushEnabled ? "true" : "false",
-              cfg.pushEnabledCount,
-              idf_modem_get_status(sim_).modemReady ? "true" : "false");
+             cfg.emailConfigured ? "true" : "false",
+             cfg.pushEnabled ? "true" : "false");
     body += buf;
     json_prop(body, "ntpServer", cfg.ntpServer); body += ",";
     json_prop(body, "mdnsHost", cfg.mdnsHost); body += ",";
@@ -605,7 +626,6 @@ esp_err_t send_config_json(httpd_req_t* req)
     json_prop(body, "apn", cfg.apn); body += ",";
     json_prop(body, "phoneNumber", cfg.phoneNumber); body += ",";
     json_prop(body, "operatorPlmn", cfg.operatorPlmn); body += ",";
-    json_prop(body, "kaProfile", cfg.kaProfile); body += ",";
     body += "\"netLedEnabled\":";
     body += cfg.netLedEnabled ? "true" : "false";
     body += ",";
@@ -661,19 +681,7 @@ esp_err_t send_config_json(httpd_req_t* req)
         json_prop(body, "customBody", ch.customBody);
         body += "}";
     }
-    {
-        uint64_t up_s = esp_timer_get_time() / 1000000ULL;
-        unsigned days = static_cast<unsigned>(up_s / 86400ULL);
-        unsigned hours = static_cast<unsigned>((up_s / 3600ULL) % 24ULL);
-        unsigned mins = static_cast<unsigned>((up_s / 60ULL) % 60ULL);
-        char up_buf[64];
-        if (days > 0) snprintf(up_buf, sizeof(up_buf), "%u天%u小时%u分", days, hours, mins);
-        else if (hours > 0) snprintf(up_buf, sizeof(up_buf), "%u小时%u分", hours, mins);
-        else snprintf(up_buf, sizeof(up_buf), "%u分钟", mins);
-        body += "],\"uptimeText\":\"";
-        body += up_buf;
-        body += "\"}";
-    }
+    body += "]}";
     return httpd_resp_send(req, body.c_str(), body.size());
 }
 
@@ -1190,7 +1198,7 @@ struct ModemApplyTaskArg {
 void modem_apply_task(void* raw)
 {
     ModemApplyTaskArg* arg = static_cast<ModemApplyTaskArg*>(raw);
-    if (arg->generation != idf_modem_get_status(sim_).generation) { delete arg; vTaskDelete(nullptr); return; }
+    if (arg->generation != idf_modem_get_status(sim_).generation) { delete arg; return; }
     bool data_changed = arg->dataChanged;
     bool operator_changed = arg->operatorChanged;
     bool data_enabled = arg->dataEnabled;
@@ -1204,7 +1212,6 @@ void modem_apply_task(void* raw)
         if (cellular_job_active_locked()) {
             cell_job_unlock();
             idf_log_line("SIM 设置已保存，蜂窝/eSIM 任务正忙，暂不立即下发 COPS/CGACT");
-            vTaskDelete(nullptr);
             return;
         }
         s_modem_apply_running = true;
@@ -1212,7 +1219,6 @@ void modem_apply_task(void* raw)
         cell_job_unlock();
     } else {
         idf_log_line("SIM 设置已保存，蜂窝任务状态锁忙，暂不立即下发 COPS/CGACT");
-        vTaskDelete(nullptr);
         return;
     }
 
@@ -1221,7 +1227,6 @@ void modem_apply_task(void* raw)
             s_modem_apply_running = false;
             cell_job_unlock();
         }
-        vTaskDelete(nullptr);
     };
 
     IdfModemStatus modem = idf_modem_get_status(sim_);
@@ -2207,8 +2212,17 @@ esp_err_t handle_delete_message(httpd_req_t* req)
     if (!check_auth(req)) return ESP_OK;
     if (!check_csrf(req)) return ESP_OK;
     uint32_t id = 0;
-    IdfInboxEntry entry;
-    bool ok = query_u32(req, "id", id) && idf_inbox_get_by_id(id, entry) && entry.sim == sim_ && idf_inbox_delete(id);
+    std::string box;
+    get_query_param(req, "box", box);
+    bool ok = false;
+    if (query_u32(req, "id", id)) {
+        if (box == "sent") {
+            ok = idf_sent_delete(id, sim_);
+        } else {
+            IdfInboxEntry entry;
+            ok = idf_inbox_get_by_id(id, entry) && entry.sim == sim_ && idf_inbox_delete(id);
+        }
+    }
     set_json_no_cache(req);
     return httpd_resp_sendstr(req, ok
         ? "{\"success\":true,\"message\":\"已删除\"}"
@@ -2226,7 +2240,11 @@ esp_err_t handle_resend_message(httpd_req_t* req)
     if (!found || entry.sim != sim_) {
         return httpd_resp_sendstr(req, "{\"success\":false,\"message\":\"未找到该卡短信\"}");
     }
+    // 入队前先置为待转发态（入队失败则回滚），避免 push_task 立即处理完后状态被覆写回 pending
+    const IdfInboxStatus prev_status = entry.status;
+    idf_inbox_set_status(entry.id, IDF_INBOX_PENDING);
     bool ok = idf_push_enqueue_forward(entry.sim, entry.sender.c_str(), entry.text.c_str(), entry.ts.c_str(), entry.id);
+    if (!ok) idf_inbox_set_status(entry.id, prev_status);
     idf_logf("网页手动重发短信 id=%u: %s", static_cast<unsigned>(id), ok ? "已入队" : "入队失败");
     return httpd_resp_sendstr(req, ok
         ? "{\"success\":true,\"message\":\"已重新入队转发\"}"
@@ -2458,7 +2476,7 @@ void esim_task(void* arg_raw)
     EsimTaskArg* arg = static_cast<EsimTaskArg*>(arg_raw);
     if (arg->generation != idf_modem_get_status(sim_).generation) {
         if (cell_job_lock(portMAX_DELAY)) { s_esim_job.queued = false; s_esim_job.running = false; s_esim_job.done = true; s_esim_job.success = false; s_esim_job.message = "卡身份已改变，旧任务取消"; cell_job_unlock(); }
-        delete arg; vTaskDelete(nullptr); return;
+        delete arg; return;
     }
     std::string action = std::move(arg->action);
     std::string identifier = std::move(arg->identifier);
@@ -2589,7 +2607,6 @@ void esim_task(void* arg_raw)
         cell_job_unlock();
     }
     idf_logf("%s: %s", esim_action_label(action).c_str(), ok ? "完成" : final_message.c_str());
-    vTaskDelete(nullptr);
 }
 
 bool start_esim_job(const std::string& action,
@@ -2678,7 +2695,7 @@ void ping_task(void* arg_raw)
     PingTaskArg* arg = static_cast<PingTaskArg*>(arg_raw);
     if (arg->generation != idf_modem_get_status(sim_).generation) {
         if (cell_job_lock(portMAX_DELAY)) { s_ping_job.queued = false; s_ping_job.running = false; s_ping_job.done = true; s_ping_job.success = false; s_ping_job.message = "卡身份已改变，旧任务取消"; cell_job_unlock(); }
-        delete arg; vTaskDelete(nullptr); return;
+        delete arg; return;
     }
     if (cell_job_lock()) {
         s_ping_job.queued = false;
@@ -2702,7 +2719,6 @@ void ping_task(void* arg_raw)
         cell_job_unlock();
     }
     delete arg;
-    vTaskDelete(nullptr);
 }
 
 bool valid_ussd_code(const std::string& code)
@@ -2952,6 +2968,12 @@ void keepalive_task(void* arg_raw)
     } else {
         idf_logf("保号动作失败: %s", message.c_str());
         message += "；本次不自动重试，请核对运营商结果后手动操作";
+        // 失败同样推送一次：否则只留在 RAM 日志里，下次到期可能已在数月之后，号码有停机风险
+        std::string notice = "保号动作执行失败。\n方式: ";
+        notice += (cfg.kaAction == 2 ? "发送短信" : (cfg.kaAction == 3 ? "USSD 查询" : "蜂窝数据流量"));
+        notice += "\n原因: " + message;
+        enqueue_maintenance_notice(cfg.tzOffsetMin, cfg.emailEnabled, "保号动作失败", notice,
+                                   static_cast<uint32_t>(time(nullptr)));
     }
 
     // 终态必须写进去：这里拿不到锁就放弃的话，任务状态永远停在 running，
@@ -2965,7 +2987,6 @@ void keepalive_task(void* arg_raw)
                                      : (message.empty() ? "保号动作失败，请查看日志" : message);
         cell_job_unlock();
     }
-    vTaskDelete(nullptr);
 }
 
 bool start_keepalive_job(const IdfKeepaliveRunView& cfg, const char* queued_message,
@@ -3109,8 +3130,8 @@ bool sched_run_action(const IdfSchedRunView& cfg,
             std::string body = t.payload.empty() ? ("定时提醒触发：" + label) : t.payload;
             std::string ts = format_epoch_local(now, cfg.tzOffsetMin);
             int pushed = idf_push_enqueue_notify(label.c_str(), body.c_str(), ts.c_str());
-            bool email = cfg.emailEnabled && cfg.emailConfigured;
-            if (email) idf_push_enqueue_email(label.c_str(), body.c_str());
+            bool email = cfg.emailEnabled && cfg.emailConfigured &&
+                         idf_push_enqueue_email(label.c_str(), body.c_str());
             if (pushed > 0 || email) {
                 char buf[96];
                 snprintf(buf, sizeof(buf), "提醒已入队: %d 个推送通道%s", pushed, email ? " + 邮件" : "");
@@ -3247,7 +3268,6 @@ void sched_task_worker(void* arg_raw)
     }
     if (ok) idf_logf("定时任务完成: %s", label.c_str());
     else idf_logf("定时任务失败: %s: %s", label.c_str(), message.c_str());
-    vTaskDelete(nullptr);
 }
 
 bool start_sched_job(const IdfSchedRunView& cfg, int index, std::string& message, bool& already_running)
@@ -3334,6 +3354,7 @@ void scheduler_task(void*)
     uint32_t last_ka_check_ms = 0;
     bool prev_ka_enabled = false;
     IdfDailyHeartbeat heartbeat(load_daily_last_day("hb_day"));
+    int64_t heartbeat_no_target_day = -1;
     bool heartbeat_waiting_for_time = false;
     int64_t health_last_day = load_daily_last_day(sim_ == 1 ? "health_day" : "health_day2");
     int64_t rb_last_day = -1;
@@ -3425,6 +3446,18 @@ void scheduler_task(void*)
 
             heartbeat.poll(sim_ == IDF_SIM1 && cfg.hbEnabled, cfg.hbHour, now, cfg.tzOffsetMin,
                            static_cast<uint64_t>(esp_timer_get_time() / 1000ULL), [&]() {
+                const IdfConfigStatusView targets = idf_config_get_status_view(sim_);
+                const bool has_push = targets.pushEnabled && targets.pushEnabledCount > 0;
+                const bool has_email = targets.emailEnabled && targets.emailConfigured;
+                if (!has_push && !has_email) {
+                    // 没有任何可用通道时不尝试入队：每分钟重试仍保留(配置后当天即可补发)，
+                    // 但只在当天首次记录一条日志，避免持续刷屏挤掉 120 行日志环里的有用信息。
+                    if (heartbeat_no_target_day != day) {
+                        idf_log_line("每日心跳未发送：没有已启用的推送通道或完整的邮件配置");
+                        heartbeat_no_target_day = day;
+                    }
+                    return false;
+                }
                 IdfSmsStatus sms = idf_sms_get_status(sim_);
                 char body[320];
                 const auto m1 = idf_modem_get_status(1);
@@ -4043,7 +4076,7 @@ esp_err_t handle_not_found(httpd_req_t* req)
 {
     if (idf_wifi_get_status().apMode) {
         httpd_resp_set_status(req, "302 Found");
-        httpd_resp_set_hdr(req, "Location", "http://192.168.1.1/");
+        httpd_resp_set_hdr(req, "Location", "http://192.168.4.1/");
         return httpd_resp_send(req, nullptr, 0);
     }
     httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "Not Found");
@@ -4117,6 +4150,9 @@ esp_err_t idf_web_start(void)
     config.keep_alive_idle = 15;      // 空闲 15s 后开始探测
     config.keep_alive_interval = 3;   // 每 3s 一次
     config.keep_alive_count = 3;      // 3 次无响应即断开
+    // 显式收发超时：避免异常半开/慢速客户端长期拖死单线程 httpd，同时兼顾 OTA 分块上传
+    config.recv_wait_timeout = 10;
+    config.send_wait_timeout = 10;
 
     esp_err_t err = httpd_start(&s_server, &config);
     if (err != ESP_OK) {

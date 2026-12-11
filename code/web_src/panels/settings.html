@@ -6,9 +6,9 @@
         <div class="card">
           <div class="card-header">管理账号</div>
           <div class="card-body">
-            <div class="form-warning">首次使用请立即修改默认密码！默认：admin / admin123</div>
-            <div class="form-group"><label class="form-label">管理账号</label><input class="form-input" type="text" name="webUser" value="%WEB_USER%" placeholder="admin"></div>
-            <div class="form-group"><label class="form-label">管理密码</label><input class="form-input" type="password" name="webPass" value="%WEB_PASS%" placeholder="留空不修改密码"></div>
+            <div class="form-warning">出厂账号为 admin / admin123，首次登录后请立即修改密码。</div>
+            <div class="form-group"><label class="form-label">管理账号</label><input class="form-input" type="text" name="webUser" value="%WEB_USER%" placeholder="admin" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false"></div>
+            <div class="form-group"><label class="form-label">管理密码</label><input class="form-input" type="password" name="webPass" value="%WEB_PASS%" placeholder="留空不修改密码" autocomplete="new-password"></div>
             <button type="submit" class="btn btn-primary btn-block" style="margin-top:4px;">保存账号</button>
           </div>
         </div>
@@ -16,20 +16,20 @@
         <form action="/save" method="POST">
         <input type="hidden" name="ledForm" value="1">
         <div class="card">
-          <div class="card-header">NET 指示灯</div>
+          <div class="card-header">NET 指示灯（当前 SIM）</div>
           <div class="card-body">
             <label class="switch-row"><span class="switch-text">启用模组 NET 指示灯</span><input type="checkbox" class="switch-input" name="netLedEnabled" %NETLED_CHECKED% onchange="netLedTemp(this.checked)"><span class="switch-slider"></span></label>
-            <p class="form-hint">拨动开关即时生效（临时下发，不写配置）；点“保存”才永久保存，设备重启 / 模组重新初始化后按保存值恢复</p>
+            <p class="form-hint">拨动开关立即生效，但只是临时设置；点“保存指示灯设置”后才会在重启后保持。</p>
             <button type="submit" class="btn btn-primary btn-block" style="margin-top:4px;">保存指示灯设置</button>
           </div>
         </div>
         </form>
         <div class="card">
-          <div class="card-header">网络测试</div>
+          <div class="card-header">网络测试（当前 SIM）</div>
           <div class="card-body">
-            <label class="form-label" for="pingUrl">蜂窝 HTTP payload</label>
-            <div class="at-bar"><input class="form-input" type="url" id="pingUrl" placeholder="https://gg.incrafttime.top/api/payload?size=64342"><button type="button" class="btn btn-secondary btn-sm" id="pingBtn" onclick="doPing()">下载 payload</button></div>
-            <p class="form-hint">临时开启蜂窝数据下载，完成后自动关闭。</p>
+            <label class="form-label" for="pingUrl">蜂窝流量测试地址</label>
+            <div class="at-bar"><input class="form-input" type="url" id="pingUrl" placeholder="留空使用默认测试地址" autocapitalize="off" autocorrect="off" spellcheck="false"><button type="button" class="btn btn-secondary btn-sm" id="pingBtn" onclick="doPing()">开始测试</button></div>
+            <p class="form-hint">临时开启蜂窝数据下载一小段测试数据，会产生少量流量，完成后自动关闭。</p>
             <div class="result-box" id="pingResult" role="status" aria-live="polite"></div>
             <label class="form-label settings-tool-label" for="ussdCode">USSD 查询</label>
             <div class="at-bar"><input class="form-input" type="text" id="ussdCode" placeholder="如 *122# 或 *#1345#"><button type="button" class="btn btn-secondary btn-sm" onclick="sendUssd()">查询</button></div>
@@ -45,8 +45,8 @@
           <div class="card-header">设备时间</div>
           <div class="card-body">
             <div class="form-group"><label class="form-label">时区</label><select class="form-select" name="tzOffsetMin">%TZ_OPTIONS%</select></div>
-            <div class="form-group"><label class="form-label">NTP 服务器</label><input class="form-input" type="text" name="ntpServer" value="%NTP%" placeholder="ntp.aliyun.com"></div>
-            <p class="form-hint">用于设备对时与本地时间显示；保号倒计时依赖对时，修改 NTP 需重启生效</p>
+            <div class="form-group"><label class="form-label">NTP 服务器</label><input class="form-input" type="text" name="ntpServer" value="%NTP%" placeholder="ntp.aliyun.com" autocapitalize="off" autocorrect="off" spellcheck="false"></div>
+            <p class="form-hint">用于设备对时和本地时间显示，保号与定时任务依赖准确时间。修改 NTP 服务器后需重启设备生效。</p>
             <div class="btn-row"><button type="submit" class="btn btn-primary">保存时间</button><button type="button" class="btn btn-secondary" id="ntpBtn" onclick="ntpSync()">立即校时</button></div>
             <div class="result-box" id="ntpResult" role="status" aria-live="polite"></div>
           </div>
@@ -55,22 +55,22 @@
         <form action="/save" method="POST">
         <input type="hidden" name="mdnsForm" value="1">
         <div class="card">
-          <div class="card-header">局域网域名 (mDNS)</div>
+          <div class="card-header">访问名称</div>
           <div class="card-body">
-            <div class="form-group"><label class="form-label">主机名</label><input class="form-input" type="text" name="mdnsHost" value="%MDNS_HOST%" placeholder="sms" maxlength="32"></div>
-            <p class="form-hint">通过 http://主机名.local 访问设备；多台设备请设置不同主机名，避免互相顶替。仅限小写字母、数字和连字符，保存后约 1 秒生效，无需重启</p>
-            <button type="submit" class="btn btn-primary btn-block" style="margin-top:4px;">保存主机名</button>
+            <div class="form-group"><label class="form-label">访问名称</label><input class="form-input" type="text" name="mdnsHost" value="%MDNS_HOST%" placeholder="sms" maxlength="32" autocapitalize="off" autocorrect="off" spellcheck="false"></div>
+            <p class="form-hint">可通过 http://访问名称.local 打开本页（部分安卓手机不支持 .local，请改用 IP 地址）。多台设备请使用不同名称。仅限小写字母、数字和连字符，保存后约 1 秒生效。</p>
+            <button type="submit" class="btn btn-primary btn-block" style="margin-top:4px;">保存访问名称</button>
           </div>
         </div>
         </form>
 
         <div class="card">
-            <div class="card-header">固件升级 (OTA)</div>
+            <div class="card-header">固件升级</div>
           <div class="card-body">
             <input class="form-input" type="file" id="otaFile" accept=".bin">
             <input class="form-input" type="text" id="otaSha256" placeholder="可选：固件 SHA-256（64 位十六进制）" style="margin-top:8px;">
             <div class="btn-row" style="margin-top:8px;"><button class="btn btn-primary btn-sm" onclick="doOta()">上传并升级</button></div>
-            <p class="form-hint">上传编译生成的 .bin 固件；填写 SHA-256 时设备会校验固件内容，不匹配则拒绝启用；升级中请勿断电，约需 30-60 秒</p>
+            <p class="form-hint">选择升级包（ota.bin，不是首次安装用的完整包）。填写 SHA-256 时设备会校验文件，不一致则拒绝升级。升级约需 30–60 秒，期间请勿断电。</p>
             <div class="result-box" id="otaResult" role="status" aria-live="polite"></div>
           </div>
         </div>
@@ -79,19 +79,20 @@
         <div class="card">
           <div class="card-header">设备维护</div>
           <div class="card-body">
-            <div class="btn-row"><button class="btn btn-secondary" onclick="sysReboot()">重启设备</button><button class="btn btn-danger" onclick="sysFactory()">恢复出厂</button></div>
-            <p class="form-hint">恢复出厂将清空所有配置并重启（WiFi 凭据为固件内置，不受影响）</p>
+            <div class="btn-row"><button class="btn btn-secondary" onclick="sysReboot()">重启设备</button></div>
+            <div class="btn-row" style="margin-top:10px;"><button class="btn btn-danger" onclick="sysFactory()">恢复出厂设置</button></div>
+            <p class="form-hint">恢复出厂会清空 WiFi、账号、推送、保号等全部配置并重启；之后需连接 SMS-Forwarder 开头的热点，打开 http://192.168.4.1 重新配网。</p>
             <div class="result-box" id="sysResult" role="status" aria-live="polite"></div>
             <div class="settings-tool-group">
-              <span class="form-label">4G 模组</span>
+              <span class="form-label">当前 SIM 的 4G 模组</span>
               <div class="btn-row"><button type="button" class="btn btn-secondary" onclick="modemAction('restart')">模组软重启</button><button type="button" class="btn btn-secondary" onclick="modemAction('hardreset')">模组硬重启</button></div>
               <div class="result-box" id="modemRstResult" role="status" aria-live="polite"></div>
-              <details class="task-help"><summary>软重启与硬重启的区别</summary><p class="form-hint">软重启发送 AT+CFUN=1,1，约 15 秒，模组不断电并重新注册；硬重启通过 EN 引脚断电再上电，约 10 秒，适用于模组卡死。两者都不重启 ESP32 主控。</p></details>
+              <details class="task-help"><summary>软重启与硬重启的区别</summary><p class="form-hint">软重启约 15 秒，模组不断电、重新注册网络；硬重启约 10 秒，会给模组断电再上电，适用于模组无响应。两者都只影响当前 SIM，不会重启整个设备，另一张卡照常工作。</p></details>
             </div>
             <div class="settings-tool-group">
-              <span class="form-label">飞行模式</span>
+              <span class="form-label">飞行模式（当前 SIM）</span>
               <div class="btn-row"><button type="button" class="btn btn-secondary" id="flightBtn" onclick="toggleFlightMode()">切换飞行模式</button><button type="button" class="btn btn-secondary" onclick="queryFlightMode()">查询状态</button></div>
-              <p class="form-hint">开启后关闭模组射频，无法收发短信。</p>
+              <p class="form-hint">开启后当前 SIM 关闭射频，无法收发短信。</p>
               <div class="result-box" id="flightResult" role="status" aria-live="polite"></div>
             </div>
           </div>
@@ -104,7 +105,7 @@
             <details class="config-disclosure settings-import">
               <summary>导入配置备份</summary>
               <label class="form-label" for="importBox">备份内容</label>
-              <textarea class="form-textarea" id="importBox" rows="4" placeholder="粘贴备份内容到此处..."></textarea>
+              <textarea class="form-textarea" id="importBox" rows="4" placeholder="粘贴备份内容到此处…"></textarea>
               <div class="btn-row" style="margin-top:8px;"><button class="btn btn-primary btn-sm" onclick="doImport()">导入配置</button></div>
               <div class="result-box" id="importResult" role="status" aria-live="polite"></div>
             </details>
@@ -114,5 +115,3 @@
         </div>
       </div>
     </div>
-
-    <!-- ===== 转发设置（通道 + 规则 + 过滤） ===== -->

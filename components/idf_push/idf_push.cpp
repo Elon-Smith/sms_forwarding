@@ -17,6 +17,7 @@
 #include <atomic>
 #include <array>
 #include <string>
+#include <vector>
 
 #include "esp_crt_bundle.h"
 #include "esp_err.h"
@@ -102,7 +103,6 @@ struct ForwardJob {
     std::string receiver;
     IdfModemId sim = IDF_SIM1;
     bool used = false;
-    bool pushQueued = false;
     uint8_t attempts = 0;
     int64_t nextUs = 0;
     std::string sender;
@@ -492,8 +492,10 @@ static std::string url_decode_component(const std::string& value)
 static bool is_integer_literal(const std::string& value)
 {
     if (value.empty()) return false;
-    size_t i = (value[0] == '-' || value[0] == '+') ? 1 : 0;
+    // JSON 整数不接受前导 + 或多位前导 0；不合法的数字保留为字符串。
+    size_t i = value[0] == '-' ? 1 : 0;
     if (i >= value.size()) return false;
+    if (value[i] == '0' && i + 1 < value.size()) return false;
     for (; i < value.size(); ++i) {
         if (!isdigit(static_cast<unsigned char>(value[i]))) return false;
     }
@@ -1507,10 +1509,11 @@ static void requeue_forward_later(ForwardJob& job, const char* reason, bool coun
     // 不该消耗重试预算——否则拥塞高峰期短信会被"零投递"地放弃
     if (count_attempt) job.attempts++;
     if (job.attempts >= PUSH_RETRY_MAX) {
-        idf_logf("%s，转发 id=%u 已重试%u次，保持未转发等待手动重发",
+        idf_logf("%s，转发 id=%u 已重试%u次，标记失败等待手动重发",
                  reason,
                  static_cast<unsigned>(job.inboxId),
                  static_cast<unsigned>(job.attempts));
+        if (job.inboxId) idf_inbox_set_status(job.inboxId, IDF_INBOX_FAILED);
         return;
     }
 
@@ -1528,9 +1531,10 @@ static void requeue_forward_later(ForwardJob& job, const char* reason, bool coun
                  static_cast<unsigned>(delay));
         wake_worker();
     } else {
-        idf_logf("%s，且转发队列已满，短信 id=%u 保持未转发",
+        idf_logf("%s，且转发队列已满，短信 id=%u 标记失败等待手动重发",
                  reason,
                  static_cast<unsigned>(job.inboxId));
+        if (job.inboxId) idf_inbox_set_status(job.inboxId, IDF_INBOX_FAILED);
     }
 }
 
@@ -1549,7 +1553,7 @@ static bool process_forward_one()
     if (fd.matched && fd.drop) {
         idf_logf("转发规则 %d 命中：丢弃短信 id=%u", fd.ruleIndex,
                  static_cast<unsigned>(job.inboxId));
-        idf_inbox_mark_forwarded(job.inboxId);
+        if (job.inboxId) idf_inbox_set_status(job.inboxId, IDF_INBOX_DROPPED);
         s_busy.store(false, std::memory_order_relaxed);
         return true;
     }
@@ -1561,23 +1565,19 @@ static bool process_forward_one()
     // 本机号码只用于邮件正文；不走邮件时省掉一次模组状态查询(含互斥锁)
     const std::string receiver = (email_selected && cfg.emailEnabled && cfg.emailConfigured)
                                      ? job.receiver : std::string();
-    int dispatched = 0;
     bool email_queued = false;
     bool enqueue_failed = false;
     bool push_queue_busy = false;
     bool email_queue_busy = false;
-    bool had_queued_target = job.pushQueued;
 
     std::string targets;  // 命中的通道名列表，用于一行日志点名去向
     ensure_init();
     if (s_mutex && xSemaphoreTake(s_mutex, portMAX_DELAY) == pdTRUE) {
         int push_targets = 0;
-        if (!job.pushQueued) {
-            for (uint8_t i = 0; i < IDF_MAX_PUSH_CHANNELS; ++i) {
-                if (!(mask & (1u << i))) continue;
-                if (!channel_valid(cfg.pushChannels[i])) continue;
-                ++push_targets;
-            }
+        for (uint8_t i = 0; i < IDF_MAX_PUSH_CHANNELS; ++i) {
+            if (!(mask & (1u << i))) continue;
+            if (!channel_valid(cfg.pushChannels[i])) continue;
+            ++push_targets;
         }
         bool will_queue_email = email_selected && cfg.emailEnabled && cfg.emailConfigured;
         uint8_t total_targets = static_cast<uint8_t>(push_targets + (will_queue_email ? 1 : 0));
@@ -1591,51 +1591,37 @@ static bool process_forward_one()
         }
         uint32_t completion_id = enqueue_failed ? 0 : register_forward_completion_locked(job.inboxId, total_targets);
         if (!enqueue_failed && total_targets > 0 && job.inboxId != 0 && completion_id == 0) enqueue_failed = true;
-        if (!job.pushQueued) {
-            for (uint8_t i = 0; i < IDF_MAX_PUSH_CHANNELS && !enqueue_failed; ++i) {
+        if (!enqueue_failed) {
+            for (uint8_t i = 0; i < IDF_MAX_PUSH_CHANNELS; ++i) {
                 if (!(mask & (1u << i))) continue;
                 if (!channel_valid(cfg.pushChannels[i])) continue;
                 if (enqueue_push_job_locked(i, job.sender, tagged, job.timestamp, 0, 0, false,
                                             job.inboxId, completion_id, job.sim, job.receiver)) {
-                    ++dispatched;
-                    had_queued_target = true;
                     if (!targets.empty()) targets += "、";
                     targets += cfg.pushChannels[i].name.empty()
                                    ? ("通道" + std::to_string(i + 1)) : cfg.pushChannels[i].name;
-                } else {
-                    enqueue_failed = true;
-                    push_queue_busy = true;
                 }
             }
-            if (dispatched > 0) job.pushQueued = true;
-        }
-        if (!enqueue_failed && will_queue_email) {
-            // 主题只放正文前若干字符(全文在正文里)，避免超长 Subject 被严格 MTA 拒收
-            std::string subject = "短信";
-            subject += job.sender;
-            subject += ",";
-            subject += utf8_truncate(tagged, 48);
-            std::string body = "来自：";
-            body += job.sender;
-            if (!receiver.empty()) {
-                body += "，本机号码：";
-                body += receiver;
+            if (will_queue_email) {
+                // 主题只放正文前若干字符(全文在正文里)，避免超长 Subject 被严格 MTA 拒收
+                std::string subject = "短信";
+                subject += job.sender;
+                subject += ",";
+                subject += utf8_truncate(tagged, 48);
+                std::string body = "来自：";
+                body += job.sender;
+                if (!receiver.empty()) {
+                    body += "，本机号码：";
+                    body += receiver;
+                }
+                if (!job.timestamp.empty()) {
+                    body += "，时间：";
+                    body += job.timestamp;
+                }
+                body += "，内容：";
+                body += tagged;
+                email_queued = enqueue_email_job_locked(subject, body, 0, 0, job.inboxId, completion_id);
             }
-            if (!job.timestamp.empty()) {
-                body += "，时间：";
-                body += job.timestamp;
-            }
-            body += "，内容：";
-            body += tagged;
-            email_queued = enqueue_email_job_locked(subject, body, 0, 0, job.inboxId, completion_id);
-            if (email_queued) had_queued_target = true;
-            else {
-                enqueue_failed = true;
-                email_queue_busy = true;
-            }
-        }
-        if (enqueue_failed && completion_id != 0) {
-            cancel_forward_completion_locked(completion_id);
         }
         xSemaphoreGive(s_mutex);
     } else {
@@ -1657,10 +1643,9 @@ static bool process_forward_one()
     }
     if (!targets.empty()) {
         idf_logf("转发 id=%u → %s", static_cast<unsigned>(job.inboxId), targets.c_str());
-    } else if (had_queued_target) {
-        idf_logf("转发 id=%u → 已排队目标", static_cast<unsigned>(job.inboxId));
     } else {
         idf_logf("转发 id=%u 无有效目标(未启用通道/未配置邮件)", static_cast<unsigned>(job.inboxId));
+        if (job.inboxId) idf_inbox_set_status(job.inboxId, IDF_INBOX_FAILED);
     }
     s_busy.store(false, std::memory_order_relaxed);
     return true;
@@ -1712,6 +1697,8 @@ static bool process_push_one()
     IdfPushChannel channel;
     if (!idf_config_get_push_channel(job.channel, channel) || !channel_valid(channel)) {
         cancel_forward_completion(job.completionId);
+        // 通道在排队等待期间被停用/改无效：明确标失败，避免条目停留在待转发态导致重启循环重发
+        if (job.inboxId) idf_inbox_set_status(job.inboxId, IDF_INBOX_FAILED);
         s_busy.store(false, std::memory_order_relaxed);
         return true;
     }
@@ -1729,8 +1716,8 @@ static bool process_push_one()
     if (job.attempts >= PUSH_RETRY_MAX) {
         idf_logf("通道%u 重试%u次仍失败，放弃", static_cast<unsigned>(job.channel + 1), static_cast<unsigned>(job.attempts));
         cancel_forward_completion(job.completionId);
-        // 投递最终失败：把收件箱条目改回"未转发"，让丢失可见、可手动重发
-        if (job.inboxId) idf_inbox_set_forwarded(job.inboxId, false);
+        // 投递最终失败：把收件箱条目标记为失败，让丢失可见、可手动重发且避免重启死循环
+        if (job.inboxId) idf_inbox_set_status(job.inboxId, IDF_INBOX_FAILED);
         s_busy.store(false, std::memory_order_relaxed);
         return true;
     }
@@ -1744,7 +1731,7 @@ static bool process_push_one()
     if (!requeued) {
         cancel_forward_completion(job.completionId);
         idf_logf("推送重试队列已满，通道%u 本次重试未保留", static_cast<unsigned>(job.channel + 1));
-        if (job.inboxId) idf_inbox_set_forwarded(job.inboxId, false);
+        if (job.inboxId) idf_inbox_set_status(job.inboxId, IDF_INBOX_FAILED);
     }
     s_busy.store(false, std::memory_order_relaxed);
     return true;
@@ -1757,18 +1744,22 @@ static bool process_email_one()
     IdfEmailSettingsView cfg = idf_config_get_email_settings_view();
     ensure_init();
     if (!cfg.emailEnabled) {
-        // 与 Arduino 一致：邮件功能被关闭时清空积压队列
+        // 邮件功能被关闭时清空积压队列，并将关联收件箱条目置为失败态(解锁后再写 NVS)
+        std::vector<uint32_t> failed_inbox_ids;
         if (s_mutex && xSemaphoreTake(s_mutex, portMAX_DELAY) == pdTRUE) {
             bool purged = false;
             for (auto& j : s_email_jobs) {
                 if (!j.used) continue;
                 purged = true;
-                // 邮件腿被丢弃：撤销完成计数，收件箱保持"未转发"以便手动重发
                 cancel_forward_completion_locked(j.completionId);
+                if (j.inboxId) failed_inbox_ids.push_back(j.inboxId);
                 j = EmailJob();
             }
             xSemaphoreGive(s_mutex);
             if (purged) idf_log_line("邮件功能已关闭，清空待发邮件队列");
+        }
+        for (uint32_t id : failed_inbox_ids) {
+            idf_inbox_set_status(id, IDF_INBOX_FAILED);
         }
         return false;
     }
@@ -1807,8 +1798,8 @@ static bool process_email_one()
     if (job.attempts >= PUSH_RETRY_MAX) {
         idf_logf("邮件重试%u次仍失败，放弃", static_cast<unsigned>(job.attempts));
         cancel_forward_completion(job.completionId);
-        // 同推送：最终失败回改"未转发"，避免收件箱假装已送达
-        if (job.inboxId) idf_inbox_set_forwarded(job.inboxId, false);
+        // 同推送：最终失败标记为失败态，避免收件箱假装已送达或重启死循环
+        if (job.inboxId) idf_inbox_set_status(job.inboxId, IDF_INBOX_FAILED);
         s_busy.store(false, std::memory_order_relaxed);
         return true;
     }
@@ -1822,7 +1813,7 @@ static bool process_email_one()
     if (!requeued) {
         cancel_forward_completion(job.completionId);
         idf_log_line("邮件重试队列已满，本次重试未保留");
-        if (job.inboxId) idf_inbox_set_forwarded(job.inboxId, false);
+        if (job.inboxId) idf_inbox_set_status(job.inboxId, IDF_INBOX_FAILED);
     }
     s_busy.store(false, std::memory_order_relaxed);
     return true;
@@ -1874,9 +1865,33 @@ static bool process_test_one()
     return true;
 }
 
+static void drain_boot_pending(std::vector<IdfInboxEntry>& boot_pending)
+{
+    while (!boot_pending.empty()) {
+        const IdfInboxEntry& e = boot_pending.front();
+        if (!idf_modem_id_valid(e.sim)) {
+            // 双卡之前的旧条目没有来源卡号，无法按原卡续传：标记失败，留给用户手动重发
+            idf_inbox_set_status(e.id, IDF_INBOX_FAILED);
+        } else if (!idf_push_enqueue_forward(e.sim, e.sender.c_str(), e.text.c_str(), e.ts.c_str(), e.id)) {
+            break;  // 转发队列已满，下一轮再续
+        }
+        boot_pending.erase(boot_pending.begin());
+    }
+    if (boot_pending.empty() && boot_pending.capacity() > 0) {
+        std::vector<IdfInboxEntry>().swap(boot_pending);
+    }
+}
+
 static void push_task(void*)
 {
+    // 开机自动续传重启/崩溃前尚未完成转发的待处理短信（按 id 正序逐步入队）
+    std::vector<IdfInboxEntry> boot_pending = idf_inbox_list_pending();
+    if (!boot_pending.empty()) {
+        idf_logf("发现 %u 条重启前待处理短信，自动重新入队转发",
+                 static_cast<unsigned>(boot_pending.size()));
+    }
     while (true) {
+        if (!boot_pending.empty()) drain_boot_pending(boot_pending);
         bool did = process_forward_one();
         if (!did) did = process_push_one();
         if (!did) did = process_email_one();

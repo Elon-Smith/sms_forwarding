@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>SMS Forwarding</title>
+  <title>双卡短信转发器</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%2222%2028%20210%20210%22%3E%3Cstyle%3Esvg%7Bcolor%3A%23111%7D%40media%28prefers-color-scheme%3Adark%29%7Bsvg%7Bcolor%3Awhite%7D%7D%3C%2Fstyle%3E%3Cg%20fill%3D%22none%22%20stroke%3D%22currentColor%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%0A%20%20%20%20%20%20%20%20%20%20%3Cpath%20d%3D%22M73%2042%20H183%20C204%2042%20219%2057%20219%2080%20V146%20C219%20169%20203%20184%20180%20184%20H113%20L72%20216%20V184%20H73%20C50%20184%2035%20168%2035%20145%20V81%20C35%2058%2050%2042%2073%2042Z%22%20stroke-width%3D%2215.8%22%2F%3E%0A%20%20%20%20%20%20%20%20%20%20%3Cpath%20d%3D%22M75%20114%20H165%22%20stroke-width%3D%2219%22%2F%3E%0A%20%20%20%20%20%20%20%20%20%20%3Cpath%20d%3D%22M138%2085%20L168%20114%20L138%20143%22%20stroke-width%3D%2219%22%2F%3E%0A%20%20%20%20%20%20%20%20%20%20%3Cpath%20d%3D%22M76%20145%20H105%22%20stroke-width%3D%2210%22%20opacity%3D%220.7%22%2F%3E%0A%20%20%20%20%20%20%20%20%3C%2Fg%3E%3C%2Fsvg%3E">
   <link rel="stylesheet" href="/assets/app.css?v={{ASSET_HASH}}">
 </head>
@@ -18,7 +18,7 @@
         </g></svg>
       <h2>双卡短信转发器</h2>
     </div>
-    <div class="sim-picker"><label for="simSelect">当前操作模组</label><select id="simSelect" onchange="selectSim(this.value)"><option value="1">SIM1 · UART1</option><option value="2">SIM2 · UART0</option></select><small>网络、短信、保号和诊断按所选卡执行</small></div>
+    <div class="sim-picker"><label for="simSelect">当前 SIM</label><select id="simSelect" onchange="selectSim(this.value)"><option value="1">SIM1</option><option value="2">SIM2</option></select><small>收发短信、网络、保号和诊断只作用于所选 SIM；推送、邮件、转发规则、账号与 WiFi 为两卡共用。</small></div>
     <nav class="sidebar-nav">
       <a href="#overview" title="系统概览" data-panel="overview" class="active"><span class="ico"><svg viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/></svg></span> <span>系统概览</span></a>
       <a href="#sim" title="网络设置" data-panel="sim"><span class="ico"><svg viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V8l5-5h9a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2z"/><rect x="8" y="13" width="8" height="5" rx="1"/></svg></span> <span>网络设置</span></a>
@@ -32,21 +32,21 @@
     <!-- 主题切换已移除：固定浅色 -->
   </aside>
   <main class="main" id="panelHost">
-    <div class="msg-empty" id="panelLoading">加载中...</div>
+    <div class="msg-empty" id="panelLoading">加载中…</div>
   </main>
 <!-- ===== 发短信 弹窗 ===== -->
     <div class="modal-overlay" id="smsModal" onclick="if(event.target===this)closeSmsModal()">
       <div class="modal">
-        <div class="modal-head"><span>发送短信</span><button class="modal-x" onclick="closeSmsModal()" aria-label="关闭">&times;</button></div>
-        <div class="form-group"><label class="form-label">目标号码</label><input class="form-input" type="text" id="smsPhone" placeholder="+447700900456"></div>
-        <div class="form-group"><label class="form-label">短信内容</label><textarea class="form-textarea" id="smsContent" placeholder="输入短信内容..." oninput="updateCount(this)"></textarea><p class="form-hint">已输入 <span id="charCount">0</span> 字符</p></div>
+        <div class="modal-head"><span id="smsModalTitle">发送短信</span><button class="modal-x" onclick="closeSmsModal()" aria-label="关闭">&times;</button></div>
+        <div class="form-group"><label class="form-label" for="smsPhone">目标号码</label><input class="form-input" type="tel" id="smsPhone" placeholder="如 13800138000" autocomplete="off"></div>
+        <div class="form-group"><label class="form-label" for="smsContent">短信内容</label><textarea class="form-textarea" id="smsContent" placeholder="输入短信内容…" oninput="updateCount(this)"></textarea><p class="form-hint">已输入 <span id="charCount">0</span> 字；超过 70 个汉字（纯英文 160 个字符）会拆成多条发送并分别计费。</p></div>
         <div class="result-box" id="smsSendResult"></div>
         <div class="modal-foot"><button class="btn btn-secondary" onclick="closeSmsModal()">取消</button><button class="btn btn-primary" id="smsSendBtn" onclick="sendSmsModal()">发送</button></div>
       </div>
     </div>
   <div class="drawer-bg" id="drawerBg" onclick="closeMsgDrawer()"></div>
   <aside class="msg-drawer" id="msgDrawer">
-    <div class="dh">短信详情<button class="x" onclick="closeMsgDrawer()">&times;</button></div>
+    <div class="dh">短信详情<button class="x" onclick="closeMsgDrawer()" aria-label="关闭">&times;</button></div>
     <div class="db" id="drawerBody"></div>
   </aside>
   <script src="/assets/app.js?v={{ASSET_HASH}}" defer></script>

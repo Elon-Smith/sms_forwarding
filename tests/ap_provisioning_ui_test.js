@@ -65,7 +65,9 @@ function page({ host = 'existing-sms', deferInitial = false, failPoll = false, s
   await p.tick(1500);
   assert.equal(p.elements.saveBtn.textContent, '已连接');
   assert.match(p.elements.msg.textContent, /192\.168\.1\.50.*office-sms\.local/);
-  for (let i = 0; i < 15; i++) await p.tick(1000);
+  assert.match(p.elements.msg.textContent, /admin/);
+  assert.match(p.elements.msg.textContent, /20 秒/);
+  for (let i = 0; i < 20; i++) await p.tick(1000);
   assert.match(p.elements.msg.textContent, /热点已关闭.*192\.168\.1\.50.*office-sms\.local/);
 
   for (const host of ['-bad', 'bad-', 'with space', '中文', 'sms.local', 'x'.repeat(33)]) {
@@ -73,7 +75,7 @@ function page({ host = 'existing-sms', deferInitial = false, failPoll = false, s
     invalid.elements.ssid.value = 'WiFi'; invalid.elements.mdnsHost.value = host;
     invalid.context.save(); await settle();
     assert.equal(invalid.posts.length, 0);
-    assert.match(invalid.elements.msg.textContent, /设备名称需/);
+    assert.match(invalid.elements.msg.textContent, /访问名称需/);
   }
   const empty = page({ savedHost: 'actual-name' }); await settle();
   empty.elements.ssid.value = 'WiFi'; empty.elements.mdnsHost.value = '';
@@ -95,6 +97,18 @@ function page({ host = 'existing-sms', deferInitial = false, failPoll = false, s
   offline.elements.ssid.value = 'WiFi'; offline.context.save(); await settle();
   for (let i = 0; i < 24; i++) await offline.tick(1500);
   assert.equal(offline.elements.saveBtn.disabled, false);
-  assert.match(offline.elements.msg.textContent, /连接超时/);
+  assert.match(offline.elements.msg.textContent, /连接超时.*热点/);
+
+  for (const bad of ['short', 'x'.repeat(64), 'y'.repeat(70)]) {
+    const weak = page(); await settle();
+    weak.elements.ssid.value = 'WiFi'; weak.elements.pass.value = bad;
+    weak.context.save(); await settle();
+    assert.equal(weak.posts.length, 0);
+    assert.match(weak.elements.msg.textContent, /8–63 位/);
+  }
+  const hex = page(); await settle();
+  hex.elements.ssid.value = 'WiFi'; hex.elements.pass.value = 'a1'.repeat(32);
+  hex.context.save(); await settle();
+  assert.equal(hex.posts.length, 1);
   console.log('AP mDNS prefill, validation, saving and connection feedback passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

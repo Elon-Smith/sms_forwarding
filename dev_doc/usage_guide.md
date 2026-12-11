@@ -278,7 +278,7 @@ esptool --chip esp32c3 -p COM5 -b 460800 --before default-reset --after hard-res
 
 ### 首次访问 Web UI
 
-首次启动时设备会优先连接已保存 WiFi；如果没有配置或连接失败，会开启开放热点 `SMS-Forwarder-XXXX`。连接热点后访问 `http://192.168.1.1` 配网；设备连上路由器后，可通过串口日志里的 IP 地址或 `http://sms.local` 打开 Web UI（主机名可在“系统设置 → 局域网域名”中修改，多台设备请设置不同主机名）。
+首次启动时设备会优先连接已保存 WiFi；如果没有配置或连接失败，会开启开放热点 `SMS-Forwarder-XXXX`。连接热点后访问 `http://192.168.4.1` 配网；设备连上路由器后，可通过串口日志里的 IP 地址或 `http://sms.local` 打开 Web UI（主机名可在“系统设置 → 局域网域名”中修改，多台设备请设置不同主机名）。
 
 默认账号密码为 `admin` / `admin123`，首次使用请立即修改。
 

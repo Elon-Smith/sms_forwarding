@@ -1,6 +1,6 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
-    [ValidateSet('build', 'flash', 'monitor', 'reconfigure', 'clean', 'fullclean')]
+    [ValidateSet('build', 'flash', 'monitor', 'reconfigure', 'clean', 'fullclean', 'menuconfig')]
     [string]$Action = 'build',
     [string]$Port,
     [string]$IdfPath = $env:IDF_PATH,
@@ -62,7 +62,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 # Release candidates compile directly; do not reuse a machine-wide ccache.
-$IdfArgs = @('--no-ccache', '-B', $BuildDir, '-D', "SDKCONFIG=$SdkConfig")
+$IdfArgs = @('--no-ccache', '-B', $BuildDir, '-D', "SDKCONFIG=$SdkConfig", '-D', 'IDF_TARGET=esp32c3')
 
 Push-Location -LiteralPath $RepoRoot
 try {
@@ -86,6 +86,9 @@ switch ($Action) {
     }
     'reconfigure' {
         idf.py @IdfArgs reconfigure
+    }
+    'menuconfig' {
+        idf.py @IdfArgs menuconfig
     }
     'clean' {
         idf.py @IdfArgs clean

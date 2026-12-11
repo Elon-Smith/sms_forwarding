@@ -48,10 +48,16 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           . "$IDF_PATH/export.sh"
           python tools/apply_idf_patches.py --idf-path "$IDF_PATH"
-          python -m unittest discover -s tools/tests -v
+          python tools/test_sdk_suite.py --require-sdk
           idf.py --no-ccache -B build/idf5.5.5 -D SDKCONFIG=build/sdkconfig.idf5.5.5 build
           python tools/verify_build.py --idf-path "$IDF_PATH"
           python tools/package_candidate.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sdk-regressions-${{ inputs.ref || github.sha }}
+          path: build/regression/
+          retention-days: 30
       - name: Identify artifact
         id: identity
         shell: bash

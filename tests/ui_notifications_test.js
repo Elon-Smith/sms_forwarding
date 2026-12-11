@@ -21,13 +21,16 @@ for (const id of ['pingUrl', 'pingBtn', 'pingResult', 'ussdCode', 'ussdResult', 
 elements.pingUrl.value = 'https://example.com/payload';
 elements.ussdCode.value = '*122#';
 elements.otaFile.files = [];
-const context = {console, Date, Promise, URLSearchParams,
+const selectedSim = process.env.TEST_SIM || '1';
+const requests = [];
+const context = {console, Date, Promise, URL, URLSearchParams,
+  location: {search: '?sim=' + selectedSim, href: 'http://device/?sim=' + selectedSim},
   document: {body: element(), getElementById: id => elements[id] || null, createElement: element,
     querySelectorAll: () => [], addEventListener() {}},
   addEventListener() {},
   setTimeout(fn, delay) {const id = ++timerId; timers.set(id, {fn, delay}); return id;},
   clearTimeout(id) {timers.delete(id);}, setInterval() {}, clearInterval() {},
-  fetch: async url => ({ok: true, json: async () => response(url)})};
+  fetch: async url => { requests.push(url); return {ok: true, json: async () => response(url)}; }};
 context.window = context;
 vm.createContext(context);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../code/web_src/app.js'), 'utf8'), context);
@@ -40,7 +43,7 @@ function toast() {return elements.saveToast;}
   assert.equal(timers.size, 0, '执行中提示保持可见');
   await settle(); await settle();
   assert(toast().classList.contains('ok'));
-  assert.match(toast()._message.textContent, /payload 下载完成/);
+  assert.match(toast()._message.textContent, /流量测试完成/);
   assert.equal(toast().attrs.role, 'status');
   assert.equal(context.document.body.children.length, 1);
   Object.defineProperty(toast(), 'offsetWidth', {get() {throw new Error('toast 不应强制重排');}});
@@ -68,5 +71,7 @@ function toast() {return elements.saveToast;}
   toast().children[2].onclick();
   assert.equal(toast().classList.contains('show'), false);
   assert.equal(timers.size, 0);
+  assert(requests.length > 0);
+  for (const url of requests) assert.equal(new URL(url, context.location.href).searchParams.get('sim'), selectedSim);
   console.log('global UI notification regressions passed');
 })().catch(error => {console.error(error); process.exit(1);});
