@@ -17,6 +17,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "idf_log.h"
+#include "idf_util.h"
 #include "nvs.h"
 #include "nvs_flash.h"
 
@@ -80,6 +81,14 @@ static bool is_blank(const std::string& value)
     return value.find_first_not_of(" \t\r\n") == std::string::npos;
 }
 
+static void limit_utf8_bytes(std::string& value, size_t max_len)
+{
+    if (value.size() <= max_len) return;
+    size_t end = max_len;
+    while (end > 0 && (static_cast<unsigned char>(value[end]) & 0xC0) == 0x80) --end;
+    value.resize(end);
+}
+
 static std::string read_str(nvs_handle_t nvs, const char* key, const char* fallback, size_t max_len = 1024)
 {
     size_t len = 0;
@@ -97,12 +106,9 @@ static std::string read_str(nvs_handle_t nvs, const char* key, const char* fallb
     }
     if (!value.empty() && value.back() == '\0') value.pop_back();
     if (value.size() > max_len) {
-        // 截断保留而不是丢弃：Arduino 版对字符串没有长度上限，OTA 迁移过来的
-        // 超长规则/黑名单若被静默清空，下次保存还会把 NVS 里完好的原值覆盖掉
-        size_t end = max_len;
-        while (end > 0 && (static_cast<unsigned char>(value[end]) & 0xC0) == 0x80) --end;
-        value.resize(end);
-        ESP_LOGE(TAG, "NVS 字符串 %s 超长，已截断保留前 %u 字节", key, static_cast<unsigned>(end));
+        // 截断保留历史超长文本配置，避免整项被静默清空
+        limit_utf8_bytes(value, max_len);
+        ESP_LOGE(TAG, "NVS 字符串 %s 超长，已截断保留前 %u 字节", key, static_cast<unsigned>(value.size()));
         idf_logf("配置项 %s 超长，已截断保留(建议在网页里检查该项)", key);
     }
     return value;
@@ -144,14 +150,6 @@ static int clamp_int(int value, int lo, int hi)
     return value < lo ? lo : (value > hi ? hi : value);
 }
 
-static void limit_utf8_bytes(std::string& value, size_t max_len)
-{
-    if (value.size() <= max_len) return;
-    size_t end = max_len;
-    while (end > 0 && (static_cast<unsigned char>(value[end]) & 0xC0) == 0x80) --end;
-    value.resize(end);
-}
-
 // 凭据主键必须完整读取；通用字符串读取的截断策略不能用于 ICCID。
 static std::string read_iccid(nvs_handle_t nvs, const char* key)
 {
@@ -168,6 +166,19 @@ static bool digits_only(const std::string& value, size_t min_len, size_t max_len
 {
     if (value.size() < min_len || value.size() > max_len) return false;
     return std::all_of(value.begin(), value.end(), [](unsigned char ch) { return isdigit(ch); });
+}
+
+// SIM PIN/PUK 严格完整读取：绝不截断异常超长值，防止误把截断后的前缀送去解锁消耗次数
+static std::string read_sim_secret(nvs_handle_t nvs, const char* key, size_t min_len, size_t max_len)
+{
+    size_t len = 0;
+    if (nvs_get_str(nvs, key, nullptr, &len) != ESP_OK) return {};
+    if (len <= min_len || len > max_len + 1) return {};
+    std::string value(len, '\0');
+    if (nvs_get_str(nvs, key, value.data(), &len) != ESP_OK ||
+        len != value.size() || value.back() != '\0') return {};
+    value.pop_back();
+    return digits_only(value, min_len, max_len) ? value : std::string();
 }
 
 static void sanitize_sim_credentials(IdfModemConfig& c)
@@ -198,13 +209,11 @@ static constexpr bool wifi_tx_power_valid(uint8_t power)
 static_assert(wifi_tx_power_valid(34) && wifi_tx_power_valid(80) && !wifi_tx_power_valid(40),
               "WiFi 功率档位必须与 ESP-IDF 映射表一致");
 
-static std::string trim_copy(const std::string& value);
-
 // mDNS 主机名规范化：只保留 DNS 标签合法字符(小写字母/数字/连字符)，大写转小写；
 // 容忍用户误填 http:// 前缀或 .local 后缀，自动剥离；结果为空回退默认 "sms"
 static void sanitize_mdns_host(std::string& host)
 {
-    std::string src = trim_copy(host);
+    std::string src = idf_util_trim_copy(host);
     if (src.rfind("http://", 0) == 0) src = src.substr(7);
     else if (src.rfind("https://", 0) == 0) src = src.substr(8);
     size_t dot = src.find('.');
@@ -223,12 +232,12 @@ static void sanitize_mdns_host(std::string& host)
 
 static void normalize_config(IdfConfig& c)
 {
-    // 历史 WiFi 列表：截断超长字段、去掉空槽/同名重复并前移，保持槽位连续
+    // 历史 WiFi 列表：按 802.11 上限截断、去掉空槽/同名重复并前移，保持槽位连续
     {
         int w = 0;
         for (int i = 0; i < IDF_MAX_WIFI_NETWORKS; ++i) {
-            limit_utf8_bytes(c.wifiNetworks[i].ssid, 64);
-            limit_utf8_bytes(c.wifiNetworks[i].pass, 128);
+            limit_utf8_bytes(c.wifiNetworks[i].ssid, 32);
+            limit_utf8_bytes(c.wifiNetworks[i].pass, 64);
             if (is_blank(c.wifiNetworks[i].ssid)) continue;
             bool dup = false;
             for (int j = 0; j < w; ++j) {
@@ -308,14 +317,6 @@ static void normalize_config(IdfConfig& c)
     }
 }
 
-static std::string trim_copy(const std::string& value)
-{
-    size_t start = value.find_first_not_of(" \t\r\n");
-    if (start == std::string::npos) return {};
-    size_t end = value.find_last_not_of(" \t\r\n");
-    return value.substr(start, end - start + 1);
-}
-
 static bool looks_like_url(const std::string& value)
 {
     return value.rfind("http://", 0) == 0 || value.rfind("https://", 0) == 0;
@@ -390,24 +391,28 @@ static bool parse_u32_strict(const std::string& value, uint32_t& out)
     return true;
 }
 
-static void import_int_field(int& target, const std::string& value)
+static bool import_int_field(int& target, const std::string& value)
 {
     int parsed = 0;
-    if (parse_int_strict(value, parsed)) target = parsed;
+    if (!parse_int_strict(value, parsed)) return false;
+    target = parsed;
+    return true;
 }
 
-static void import_u8_field(uint8_t& target, const std::string& value)
+static bool import_u8_field(uint8_t& target, const std::string& value)
 {
     int parsed = 0;
-    if (parse_int_strict(value, parsed) && parsed >= 0 && parsed <= 255) {
-        target = static_cast<uint8_t>(parsed);
-    }
+    if (!parse_int_strict(value, parsed) || parsed < 0 || parsed > 255) return false;
+    target = static_cast<uint8_t>(parsed);
+    return true;
 }
 
-static void import_u32_field(uint32_t& target, const std::string& value)
+static bool import_u32_field(uint32_t& target, const std::string& value)
 {
     uint32_t parsed = 0;
-    if (parse_u32_strict(value, parsed)) target = parsed;
+    if (!parse_u32_strict(value, parsed)) return false;
+    target = parsed;
+    return true;
 }
 
 static void append_kv(std::string& out, const char* key, const std::string& value)
@@ -442,18 +447,43 @@ static bool is_redacted_secret(const std::string& value)
     return value == "__REDACTED__";
 }
 
-// POSIX ERE 不认识 Perl 风格 \d \w \s；Arduino 版自研引擎支持这些转义，迁移前
-// 用户已存的转发规则依赖它们，先翻译成 POSIX 字符类再编译。
+// POSIX ERE 不认识 Perl 风格 \d \w \s；翻译成 POSIX 字符类后再编译。
 // 保存时校验(本文件)与运行时匹配(idf_push)共用，保证两边语义一致。
 std::string idf_config_translate_perl_classes(const std::string& pattern)
 {
     std::string out;
     out.reserve(pattern.size() + 16);
     bool in_bracket = false;
+    size_t bracket_start = 0;
     for (size_t i = 0; i < pattern.size(); ++i) {
         char ch = pattern[i];
-        if (ch == '[' && !in_bracket) { in_bracket = true; out += ch; continue; }
-        if (ch == ']' && in_bracket) { in_bracket = false; out += ch; continue; }
+        if (ch == '[' && !in_bracket) {
+            in_bracket = true;
+            bracket_start = i;
+            out += ch;
+            continue;
+        }
+        if (in_bracket) {
+            // 嵌套 POSIX 字符类 [:...:] / [=...=] / [....] 整体透传，避免其末尾 ']' 提前结束外层 '['
+            if (ch == '[' && i + 1 < pattern.size() &&
+                (pattern[i + 1] == ':' || pattern[i + 1] == '=' || pattern[i + 1] == '.')) {
+                char delim = pattern[i + 1];
+                size_t close = pattern.find(std::string(1, delim) + "]", i + 2);
+                if (close != std::string::npos) {
+                    out.append(pattern, i, close + 2 - i);
+                    i = close + 1;
+                    continue;
+                }
+            }
+            // '[' 后的首字符(或 '[^' 后的首字符)为 ']' 时表示字面量 ']'，不结束字符类
+            bool literal_close = (i == bracket_start + 1) ||
+                                 (i == bracket_start + 2 && pattern[bracket_start + 1] == '^');
+            if (ch == ']' && !literal_close) {
+                in_bracket = false;
+                out += ch;
+                continue;
+            }
+        }
         if (ch != '\\' || i + 1 >= pattern.size()) { out += ch; continue; }
         char next = pattern[i + 1];
         const char* body = nullptr;
@@ -488,7 +518,7 @@ esp_err_t idf_config_validate_forward_rules(const std::string& rules, std::strin
     while (pos < rules.size()) {
         size_t end = rules.find('\n', pos);
         if (end == std::string::npos) end = rules.size();
-        std::string line = trim_copy(rules.substr(pos, end - pos));
+        std::string line = idf_util_trim_copy(rules.substr(pos, end - pos));
         pos = end + (end < rules.size() ? 1 : 0);
         ++line_no;
         if (line.empty()) continue;
@@ -500,7 +530,7 @@ esp_err_t idf_config_validate_forward_rules(const std::string& rules, std::strin
         size_t t3 = line.find('\t', t2 + 1);
         std::string type = line.substr(0, t1);
         std::string pat = line.substr(t1 + 1, t2 - t1 - 1);
-        std::string enabled = t3 == std::string::npos ? "1" : trim_copy(line.substr(t3 + 1));
+        std::string enabled = t3 == std::string::npos ? "1" : idf_util_trim_copy(line.substr(t3 + 1));
         if (enabled == "0" || pat.empty() || type == "kw") continue;
         if (type != "from" && type != "re") continue;
 
@@ -551,14 +581,14 @@ esp_err_t idf_config_load(void)
 
     if (err == ESP_OK) {
         // 槽位 0 沿用旧键，其余槽位用 wifiNSsid/wifiNPass(N=1..4)，旧固件配置无缝升级
-        next.wifiNetworks[0].ssid = read_str(nvs, "wifiSsid", "", 64);
-        next.wifiNetworks[0].pass = read_str(nvs, "wifiPass", "", 128);
+        next.wifiNetworks[0].ssid = read_str(nvs, "wifiSsid", "", 32);
+        next.wifiNetworks[0].pass = read_str(nvs, "wifiPass", "", 64);
         for (int i = 1; i < IDF_MAX_WIFI_NETWORKS; ++i) {
             char key[16];
             snprintf(key, sizeof(key), "wifi%dSsid", i);
-            next.wifiNetworks[i].ssid = read_str(nvs, key, "", 64);
+            next.wifiNetworks[i].ssid = read_str(nvs, key, "", 32);
             snprintf(key, sizeof(key), "wifi%dPass", i);
-            next.wifiNetworks[i].pass = read_str(nvs, key, "", 128);
+            next.wifiNetworks[i].pass = read_str(nvs, key, "", 64);
         }
         next.wifiTxPowerQuarterDbm = read_u8(nvs, "wifiTxPwr", 34);
         next.smtpServer = read_str(nvs, "smtpServer", "", 128);
@@ -604,8 +634,8 @@ esp_err_t idf_config_load(void)
             char key[20];
             IdfSimCredential& item = next.simCredentials[i];
             snprintf(key, sizeof(key), "sim%dIccid", i); item.iccid = read_iccid(nvs, key);
-            snprintf(key, sizeof(key), "sim%dPin", i); item.pin = read_str(nvs, key, "", 8);
-            snprintf(key, sizeof(key), "sim%dPuk", i); item.puk = read_str(nvs, key, "", 8);
+            snprintf(key, sizeof(key), "sim%dPin", i); item.pin = read_sim_secret(nvs, key, 4, 8);
+            snprintf(key, sizeof(key), "sim%dPuk", i); item.puk = read_sim_secret(nvs, key, 8, 8);
             snprintf(key, sizeof(key), "sim%dPinMax", i); item.pinMaxAttempts = read_u8(nvs, key, 1);
             snprintf(key, sizeof(key), "sim%dPukMax", i); item.pukMaxAttempts = read_u8(nvs, key, 1);
             snprintf(key, sizeof(key), "sim%dPinFail", i); item.pinFailedAttempts = read_u8(nvs, key, 0);
@@ -613,46 +643,36 @@ esp_err_t idf_config_load(void)
         }
 
         for (int i = 0; i < IDF_MAX_PUSH_CHANNELS; ++i) {
-            char prefix[12];
-            snprintf(prefix, sizeof(prefix), "push%d", i);
-            auto key = [&](const char* suffix) {
-                char buf[24];
-                snprintf(buf, sizeof(buf), "%s%s", prefix, suffix);
-                return std::string(buf);
-            };
+            char key[24];
             IdfPushChannel& ch = next.pushChannels[i];
-            ch.enabled = read_bool(nvs, key("en").c_str(), false);
-            ch.type = read_u8(nvs, key("type").c_str(), 1);
-            ch.url = read_str(nvs, key("url").c_str(), "", 512);
-            ch.name = read_str(nvs, key("name").c_str(), channel_default_name(i).c_str(), 64);
-            ch.key1 = read_str(nvs, key("k1").c_str(), "", 256);
-            ch.key2 = read_str(nvs, key("k2").c_str(), "", 512);
-            ch.customBody = read_str(nvs, key("body").c_str(), "", 1024);
+            snprintf(key, sizeof(key), "push%den", i); ch.enabled = read_bool(nvs, key, false);
+            snprintf(key, sizeof(key), "push%dtype", i); ch.type = read_u8(nvs, key, 1);
+            snprintf(key, sizeof(key), "push%durl", i); ch.url = read_str(nvs, key, "", 512);
+            snprintf(key, sizeof(key), "push%dname", i); ch.name = read_str(nvs, key, channel_default_name(i).c_str(), 64);
+            snprintf(key, sizeof(key), "push%dk1", i); ch.key1 = read_str(nvs, key, "", 256);
+            snprintf(key, sizeof(key), "push%dk2", i); ch.key2 = read_str(nvs, key, "", 512);
+            snprintf(key, sizeof(key), "push%dbody", i); ch.customBody = read_str(nvs, key, "", 1024);
         }
 
         for (int i = 0; i < IDF_MAX_SCHED_TASKS; ++i) {
-            auto key = [&](const char* suffix) {
-                char buf[16];
-                snprintf(buf, sizeof(buf), "st%d%s", i, suffix);
-                return std::string(buf);
-            };
+            char key[16];
             IdfSchedTask& t = next.schedTasks[i];
-            t.sim = read_u8(nvs, key("Sim").c_str(), IDF_SIM1);
-            t.enabled = read_bool(nvs, key("En").c_str(), false);
-            t.name = read_str(nvs, key("Name").c_str(), "", 32);
-            t.profile = read_str(nvs, key("Prof").c_str(), "", 64);
-            t.switchBack = read_bool(nvs, key("Back").c_str(), true);
-            t.intervalDays = read_i32(nvs, key("Days").c_str(), 30);
-            t.action = read_u8(nvs, key("Act").c_str(), 0);
-            t.target = read_str(nvs, key("Tgt").c_str(), "", 128);
-            t.payload = read_str(nvs, key("Pay").c_str(), "", 128);
-            t.startMinute = read_i32(nvs, key("Time").c_str(), -1);
-            t.checkSystem = read_bool(nvs, key("Sys").c_str(), false);
-            t.checkReply = read_bool(nvs, key("Reply").c_str(), false);
-            t.replySender = read_str(nvs, key("Sender").c_str(), "", 128);
-            t.replyBody = read_str(nvs, key("Body").c_str(), "", 128);
-            t.replyTimeoutSec = read_i32(nvs, key("Timeout").c_str(), 300);
-            t.lastRun = read_u32(nvs, key("Last").c_str(), 0);
+            snprintf(key, sizeof(key), "st%dSim", i); t.sim = read_u8(nvs, key, IDF_SIM1);
+            snprintf(key, sizeof(key), "st%dEn", i); t.enabled = read_bool(nvs, key, false);
+            snprintf(key, sizeof(key), "st%dName", i); t.name = read_str(nvs, key, "", 32);
+            snprintf(key, sizeof(key), "st%dProf", i); t.profile = read_str(nvs, key, "", 64);
+            snprintf(key, sizeof(key), "st%dBack", i); t.switchBack = read_bool(nvs, key, true);
+            snprintf(key, sizeof(key), "st%dDays", i); t.intervalDays = read_i32(nvs, key, 30);
+            snprintf(key, sizeof(key), "st%dAct", i); t.action = read_u8(nvs, key, 0);
+            snprintf(key, sizeof(key), "st%dTgt", i); t.target = read_str(nvs, key, "", 128);
+            snprintf(key, sizeof(key), "st%dPay", i); t.payload = read_str(nvs, key, "", 128);
+            snprintf(key, sizeof(key), "st%dTime", i); t.startMinute = read_i32(nvs, key, -1);
+            snprintf(key, sizeof(key), "st%dSys", i); t.checkSystem = read_bool(nvs, key, false);
+            snprintf(key, sizeof(key), "st%dReply", i); t.checkReply = read_bool(nvs, key, false);
+            snprintf(key, sizeof(key), "st%dSender", i); t.replySender = read_str(nvs, key, "", 128);
+            snprintf(key, sizeof(key), "st%dBody", i); t.replyBody = read_str(nvs, key, "", 128);
+            snprintf(key, sizeof(key), "st%dTimeout", i); t.replyTimeoutSec = read_i32(nvs, key, 300);
+            snprintf(key, sizeof(key), "st%dLast", i); t.lastRun = read_u32(nvs, key, 0);
         }
 
         // 旧版(多通道之前)单通道配置一次性迁移：httpUrl/barkMode → 通道1
@@ -711,8 +731,8 @@ esp_err_t idf_config_load(void)
             char key[20];
             IdfSimCredential& item = next.modem2.simCredentials[i];
             snprintf(key, sizeof(key), "sim%dIccid", i); item.iccid = read_iccid(nvs, key);
-            snprintf(key, sizeof(key), "sim%dPin", i); item.pin = read_str(nvs, key, "", 8);
-            snprintf(key, sizeof(key), "sim%dPuk", i); item.puk = read_str(nvs, key, "", 8);
+            snprintf(key, sizeof(key), "sim%dPin", i); item.pin = read_sim_secret(nvs, key, 4, 8);
+            snprintf(key, sizeof(key), "sim%dPuk", i); item.puk = read_sim_secret(nvs, key, 8, 8);
             snprintf(key, sizeof(key), "sim%dPinMax", i); item.pinMaxAttempts = read_u8(nvs, key, 1);
             snprintf(key, sizeof(key), "sim%dPukMax", i); item.pukMaxAttempts = read_u8(nvs, key, 1);
             snprintf(key, sizeof(key), "sim%dPinFail", i); item.pinFailedAttempts = read_u8(nvs, key, 0);
@@ -903,7 +923,7 @@ std::string idf_config_export_text(bool full_export)
     return out;
 }
 
-static void apply_import_key(IdfConfig& c, const std::string& input_key, const std::string& value)
+static bool apply_import_key(IdfConfig& c, const std::string& input_key, const std::string& value)
 {
     std::string key = input_key;
     bool second = key.rfind("sim2.", 0) == 0;
@@ -911,110 +931,132 @@ static void apply_import_key(IdfConfig& c, const std::string& input_key, const s
     auto& modem = idf_config_modem(c, second ? IDF_SIM2 : IDF_SIM1);
     if (second && !(key.rfind("ka", 0) == 0 || key.rfind("sim", 0) == 0 ||
         key == "netLedEnabled" || key == "callNotifyEnabled" || key == "dataEnabled" ||
-        key == "roamingEnabled" || key == "apn" || key == "operatorPlmn" || key == "phoneNumber")) return;
-    if (key == "wifiSsid") c.wifiNetworks[0].ssid = value;
-    else if (key == "wifiPass" && !is_redacted_secret(value)) c.wifiNetworks[0].pass = value;
-    else if (key.size() == 9 && key.rfind("wifi", 0) == 0 &&
-             isdigit(static_cast<unsigned char>(key[4]))) {
+        key == "roamingEnabled" || key == "apn" || key == "operatorPlmn" || key == "phoneNumber")) return false;
+    if (key == "wifiSsid") { c.wifiNetworks[0].ssid = value; return true; }
+    if (key == "wifiPass") {
+        if (is_redacted_secret(value)) return false;
+        c.wifiNetworks[0].pass = value;
+        return true;
+    }
+    if (key.size() == 9 && key.rfind("wifi", 0) == 0 &&
+        isdigit(static_cast<unsigned char>(key[4]))) {
         // wifi1Ssid / wifi1Pass … 备用槽位(脱敏导出的密码占位跳过，保留原值)
         int idx = key[4] - '0';
-        if (idx < 1 || idx >= IDF_MAX_WIFI_NETWORKS) return;
+        if (idx < 1 || idx >= IDF_MAX_WIFI_NETWORKS) return false;
         std::string suffix = key.substr(5);
-        if (suffix == "Ssid") c.wifiNetworks[idx].ssid = value;
-        else if (suffix == "Pass" && !is_redacted_secret(value)) c.wifiNetworks[idx].pass = value;
+        if (suffix == "Ssid") { c.wifiNetworks[idx].ssid = value; return true; }
+        if (suffix == "Pass" && !is_redacted_secret(value)) { c.wifiNetworks[idx].pass = value; return true; }
+        return false;
     }
-    else if (key == "wifiTxPowerQuarterDbm") import_u8_field(c.wifiTxPowerQuarterDbm, value);
-    else if (key == "smtpServer") c.smtpServer = value;
-    else if (key == "smtpPort") import_int_field(c.smtpPort, value);
-    else if (key == "smtpUser") c.smtpUser = value;
-    else if (key == "smtpPass" && !is_redacted_secret(value)) c.smtpPass = value;
-    else if (key == "smtpSendTo") c.smtpSendTo = value;
-    else if (key == "adminPhone") c.adminPhone = value;
-    else if (key == "webUser" && !is_blank(value)) c.webUser = value;
-    else if (key == "webPass" && !is_blank(value) && !is_redacted_secret(value)) c.webPass = value;
-    else if (key == "numBlkList" || key == "numberBlackList") c.numberBlackList = value;
-    else if (key == "fwdRules" || key == "forwardRules") c.forwardRules = value;
-    else if (key == "emailEnabled") c.emailEnabled = bool_from_text(value);
-    else if (key == "pushEnabled") c.pushEnabled = bool_from_text(value);
-    else if (key == "tzOffsetMin") import_int_field(c.tzOffsetMin, value);
-    else if (key == "ntpServer") c.ntpServer = value;
-    else if (key == "mdnsHost") c.mdnsHost = value;
-    else if (key == "rebootEnabled") c.rebootEnabled = bool_from_text(value);
-    else if (key == "rebootHour") import_int_field(c.rebootHour, value);
-    else if (key == "hbEnabled") c.hbEnabled = bool_from_text(value);
-    else if (key == "hbHour") import_int_field(c.hbHour, value);
-    else if (key == "smsHealthEnabled") c.smsHealthEnabled = bool_from_text(value);
-    else if (key == "smsHealthHour") import_int_field(c.smsHealthHour, value);
-    else if (key == "smsHealthNotify") c.smsHealthNotify = bool_from_text(value);
-    else if (key == "kaEnabled") modem.kaEnabled = bool_from_text(value);
-    else if (key == "kaIntervalDays") import_int_field(modem.kaIntervalDays, value);
-    else if (key == "kaAction") import_u8_field(modem.kaAction, value);
-    else if (key == "kaTarget") modem.kaTarget = value;
-    else if (key == "kaUrl") modem.kaUrl = value.empty() ? IDF_KEEPALIVE_DEFAULT_URL : value;
-    else if (key == "kaProfile") modem.kaProfile = value;
-    else if (key == "kaLastTime") import_u32_field(modem.kaLastTime, value);
-    else if (key == "netLedEnabled") modem.netLedEnabled = bool_from_text(value);
-    else if (key == "callNotifyEnabled") modem.callNotifyEnabled = bool_from_text(value);
-    else if (key == "dataEnabled") modem.dataEnabled = bool_from_text(value);
-    else if (key == "roamingEnabled") modem.roamingEnabled = bool_from_text(value);
-    else if (key == "apn") modem.apn = value;
-    else if (key == "operatorPlmn") modem.operatorPlmn = value;
-    else if (key == "phoneNumber") modem.phoneNumber = value;
-    else if (key.rfind("sim", 0) == 0 && key.size() > 4 && isdigit(static_cast<unsigned char>(key[3]))) {
+    if (key == "wifiTxPowerQuarterDbm") return import_u8_field(c.wifiTxPowerQuarterDbm, value);
+    if (key == "smtpServer") { c.smtpServer = value; return true; }
+    if (key == "smtpPort") return import_int_field(c.smtpPort, value);
+    if (key == "smtpUser") { c.smtpUser = value; return true; }
+    if (key == "smtpPass") {
+        if (is_redacted_secret(value)) return false;
+        c.smtpPass = value;
+        return true;
+    }
+    if (key == "smtpSendTo") { c.smtpSendTo = value; return true; }
+    if (key == "adminPhone") { c.adminPhone = value; return true; }
+    if (key == "webUser") {
+        if (is_blank(value)) return false;
+        c.webUser = value;
+        return true;
+    }
+    if (key == "webPass") {
+        if (is_blank(value) || is_redacted_secret(value)) return false;
+        c.webPass = value;
+        return true;
+    }
+    if (key == "numBlkList" || key == "numberBlackList") { c.numberBlackList = value; return true; }
+    if (key == "fwdRules" || key == "forwardRules") { c.forwardRules = value; return true; }
+    if (key == "emailEnabled") { c.emailEnabled = bool_from_text(value); return true; }
+    if (key == "pushEnabled") { c.pushEnabled = bool_from_text(value); return true; }
+    if (key == "tzOffsetMin") return import_int_field(c.tzOffsetMin, value);
+    if (key == "ntpServer") { c.ntpServer = value; return true; }
+    if (key == "mdnsHost") { c.mdnsHost = value; return true; }
+    if (key == "rebootEnabled") { c.rebootEnabled = bool_from_text(value); return true; }
+    if (key == "rebootHour") return import_int_field(c.rebootHour, value);
+    if (key == "hbEnabled") { c.hbEnabled = bool_from_text(value); return true; }
+    if (key == "hbHour") return import_int_field(c.hbHour, value);
+    if (key == "smsHealthEnabled") { c.smsHealthEnabled = bool_from_text(value); return true; }
+    if (key == "smsHealthHour") return import_int_field(c.smsHealthHour, value);
+    if (key == "smsHealthNotify") { c.smsHealthNotify = bool_from_text(value); return true; }
+    if (key == "kaEnabled") { modem.kaEnabled = bool_from_text(value); return true; }
+    if (key == "kaIntervalDays") return import_int_field(modem.kaIntervalDays, value);
+    if (key == "kaAction") return import_u8_field(modem.kaAction, value);
+    if (key == "kaTarget") { modem.kaTarget = value; return true; }
+    if (key == "kaUrl") { modem.kaUrl = value.empty() ? IDF_KEEPALIVE_DEFAULT_URL : value; return true; }
+    if (key == "kaProfile") { modem.kaProfile = value; return true; }
+    if (key == "kaLastTime") return import_u32_field(modem.kaLastTime, value);
+    if (key == "netLedEnabled") { modem.netLedEnabled = bool_from_text(value); return true; }
+    if (key == "callNotifyEnabled") { modem.callNotifyEnabled = bool_from_text(value); return true; }
+    if (key == "dataEnabled") { modem.dataEnabled = bool_from_text(value); return true; }
+    if (key == "roamingEnabled") { modem.roamingEnabled = bool_from_text(value); return true; }
+    if (key == "apn") { modem.apn = value; return true; }
+    if (key == "operatorPlmn") { modem.operatorPlmn = value; return true; }
+    if (key == "phoneNumber") { modem.phoneNumber = value; return true; }
+    if (key.rfind("sim", 0) == 0 && key.size() > 4 && isdigit(static_cast<unsigned char>(key[3]))) {
         int idx = key[3] - '0';
-        if (idx < 0 || idx >= IDF_MAX_SIM_CREDENTIALS) return;
+        if (idx < 0 || idx >= IDF_MAX_SIM_CREDENTIALS) return false;
         std::string suffix = key.substr(4);
         IdfSimCredential& item = modem.simCredentials[idx];
-        if (suffix == "Iccid") item.iccid = value;
-        else if (suffix == "Pin" && !is_redacted_secret(value)) item.pin = value;
-        else if (suffix == "Puk" && !is_redacted_secret(value)) item.puk = value;
-        else if (suffix == "PinMax") import_u8_field(item.pinMaxAttempts, value);
-        else if (suffix == "PukMax") import_u8_field(item.pukMaxAttempts, value);
-        else if (suffix == "PinFail") import_u8_field(item.pinFailedAttempts, value);
-        else if (suffix == "PukFail") import_u8_field(item.pukFailedAttempts, value);
+        if (suffix == "Iccid") { item.iccid = value; return true; }
+        if (suffix == "Pin" && !is_redacted_secret(value)) { item.pin = value; return true; }
+        if (suffix == "Puk" && !is_redacted_secret(value)) { item.puk = value; return true; }
+        if (suffix == "PinMax") return import_u8_field(item.pinMaxAttempts, value);
+        if (suffix == "PukMax") return import_u8_field(item.pukMaxAttempts, value);
+        if (suffix == "PinFail") return import_u8_field(item.pinFailedAttempts, value);
+        if (suffix == "PukFail") return import_u8_field(item.pukFailedAttempts, value);
+        return false;
     }
-    else if (key.rfind("st", 0) == 0 && key.size() > 3 && isdigit(static_cast<unsigned char>(key[2]))) {
+    if (key.rfind("st", 0) == 0 && key.size() > 3 && isdigit(static_cast<unsigned char>(key[2]))) {
         int idx = key[2] - '0';
-        if (idx < 0 || idx >= IDF_MAX_SCHED_TASKS) return;
+        if (idx < 0 || idx >= IDF_MAX_SCHED_TASKS) return false;
         std::string suffix = key.substr(3);
         IdfSchedTask& t = c.schedTasks[idx];
-        if (suffix == "En") t.enabled = bool_from_text(value);
-        else if (suffix == "Sim") import_u8_field(t.sim, value);
-        else if (suffix == "Name") t.name = value;
-        else if (suffix == "Prof") t.profile = value;
-        else if (suffix == "Back") t.switchBack = bool_from_text(value);
-        else if (suffix == "Days") import_int_field(t.intervalDays, value);
-        else if (suffix == "Act") import_u8_field(t.action, value);
-        else if (suffix == "Tgt") t.target = value;
-        else if (suffix == "Pay") t.payload = value;
-        else if (suffix == "Time") import_int_field(t.startMinute, value);
-        else if (suffix == "Sys") t.checkSystem = bool_from_text(value);
-        else if (suffix == "Reply") t.checkReply = bool_from_text(value);
-        else if (suffix == "Sender") t.replySender = value;
-        else if (suffix == "Body") t.replyBody = value;
-        else if (suffix == "Timeout") import_int_field(t.replyTimeoutSec, value);
-        else if (suffix == "Last") import_u32_field(t.lastRun, value);
+        if (suffix == "En") { t.enabled = bool_from_text(value); return true; }
+        if (suffix == "Sim") return import_u8_field(t.sim, value);
+        if (suffix == "Name") { t.name = value; return true; }
+        if (suffix == "Prof") { t.profile = value; return true; }
+        if (suffix == "Back") { t.switchBack = bool_from_text(value); return true; }
+        if (suffix == "Days") return import_int_field(t.intervalDays, value);
+        if (suffix == "Act") return import_u8_field(t.action, value);
+        if (suffix == "Tgt") { t.target = value; return true; }
+        if (suffix == "Pay") { t.payload = value; return true; }
+        if (suffix == "Time") return import_int_field(t.startMinute, value);
+        if (suffix == "Sys") { t.checkSystem = bool_from_text(value); return true; }
+        if (suffix == "Reply") { t.checkReply = bool_from_text(value); return true; }
+        if (suffix == "Sender") { t.replySender = value; return true; }
+        if (suffix == "Body") { t.replyBody = value; return true; }
+        if (suffix == "Timeout") return import_int_field(t.replyTimeoutSec, value);
+        if (suffix == "Last") return import_u32_field(t.lastRun, value);
+        return false;
     }
-    else if (key.rfind("push", 0) == 0) {
+    if (key.rfind("push", 0) == 0) {
         size_t pos = 4;
         int idx = 0;
         bool has_digit = false;
         while (pos < key.size() && isdigit(static_cast<unsigned char>(key[pos]))) {
             has_digit = true;
+            if (idx >= IDF_MAX_PUSH_CHANNELS) return false;  // 提前截断，杜绝超长数字触发 int 溢出 UB
             idx = idx * 10 + (key[pos] - '0');
             ++pos;
         }
-        if (!has_digit || idx < 0 || idx >= IDF_MAX_PUSH_CHANNELS) return;
+        if (!has_digit || idx < 0 || idx >= IDF_MAX_PUSH_CHANNELS) return false;
         std::string suffix = key.substr(pos);
         IdfPushChannel& ch = c.pushChannels[idx];
-        if (suffix == "en") ch.enabled = bool_from_text(value);
-        else if (suffix == "type") import_u8_field(ch.type, value);
-        else if (suffix == "url" && !is_redacted_secret(value)) ch.url = value;
-        else if (suffix == "name") ch.name = value.empty() ? channel_default_name(idx) : value;
-        else if (suffix == "k1" && !is_redacted_secret(value)) ch.key1 = value;
-        else if (suffix == "k2" && !is_redacted_secret(value)) ch.key2 = value;
-        else if (suffix == "body" && !is_redacted_secret(value)) ch.customBody = value;
+        if (suffix == "en") { ch.enabled = bool_from_text(value); return true; }
+        if (suffix == "type") return import_u8_field(ch.type, value);
+        if (suffix == "url" && !is_redacted_secret(value)) { ch.url = value; return true; }
+        if (suffix == "name") { ch.name = value.empty() ? channel_default_name(idx) : value; return true; }
+        if (suffix == "k1" && !is_redacted_secret(value)) { ch.key1 = value; return true; }
+        if (suffix == "k2" && !is_redacted_secret(value)) { ch.key2 = value; return true; }
+        if (suffix == "body" && !is_redacted_secret(value)) { ch.customBody = value; return true; }
+        return false;
     }
+    return false;
 }
 
 esp_err_t idf_config_import_text(const std::string& text, int* applied_count)
@@ -1031,13 +1073,9 @@ esp_err_t idf_config_import_text(const std::string& text, int* applied_count)
         if (!line.empty() && line.back() == '\r') line.pop_back();
         size_t eq = line.find('=');
         if (eq != std::string::npos && eq > 0) {
-            std::string key = line.substr(0, eq);
+            std::string key = idf_util_trim_copy(line.substr(0, eq));
             std::string value = cfg_unescape(line.substr(eq + 1));
-            key.erase(0, key.find_first_not_of(" \t\r\n"));
-            size_t keep = key.find_last_not_of(" \t\r\n");
-            if (keep != std::string::npos) key.erase(keep + 1);
-            if (!key.empty()) {
-                apply_import_key(*next, key, value);
+            if (!key.empty() && apply_import_key(*next, key, value)) {
                 ++applied;
             }
         }
@@ -1108,7 +1146,15 @@ esp_err_t idf_config_set_keepalive_last(IdfModemId sim, uint32_t epoch)
     ConfigTransaction tx;
     if (tx.error() != ESP_OK) return tx.error();
     idf_config_modem(tx.next(), sim).kaLastTime = epoch;
-    return tx.commit();
+    esp_err_t err = tx.commit();
+    if (err != ESP_OK) {
+        // 与上游 1.1.8 一致：NVS 写失败也保留本次运行标记(仅内存)，防止每小时重复保号扣费
+        xSemaphoreTake(s_config_mutex, portMAX_DELAY);
+        idf_config_modem(s_config, sim).kaLastTime = epoch;
+        xSemaphoreGive(s_config_mutex);
+        idf_logf("SIM%u 保号执行时间保存失败，仅保留本次运行标记: %s", static_cast<unsigned>(sim), esp_err_to_name(err));
+    }
+    return err;
 }
 
 bool idf_config_same_sched_task(const IdfSchedTask& a, const IdfSchedTask& b)
@@ -1130,6 +1176,17 @@ bool idf_config_same_sched_task(const IdfSchedTask& a, const IdfSchedTask& b)
            a.replyTimeoutSec == b.replyTimeoutSec;
 }
 
+// 与上游 1.1.8 一致：定时任务执行标记写 NVS 失败时仍保留在内存，防止下个周期重复执行计费动作。
+// expected 非空时只在任务定义仍未变化时保留，避免把标记写到用户刚改过的任务上。
+static void keep_sched_run_marker(int index, uint32_t epoch, const IdfSchedTask* expected, esp_err_t err)
+{
+    xSemaphoreTake(s_config_mutex, portMAX_DELAY);
+    IdfSchedTask& task = s_config.schedTasks[index];
+    if (!expected || idf_config_same_sched_task(task, *expected)) task.lastRun = epoch;
+    xSemaphoreGive(s_config_mutex);
+    idf_logf("定时任务 %d 执行时间保存失败，仅保留本次运行标记: %s", index + 1, esp_err_to_name(err));
+}
+
 esp_err_t idf_config_set_sched_last_if(int index, uint32_t epoch, const IdfSchedTask& expected)
 {
     if (index < 0 || index >= IDF_MAX_SCHED_TASKS) return ESP_ERR_INVALID_ARG;
@@ -1137,7 +1194,9 @@ esp_err_t idf_config_set_sched_last_if(int index, uint32_t epoch, const IdfSched
     if (tx.error() != ESP_OK) return tx.error();
     if (!idf_config_same_sched_task(tx.next().schedTasks[index], expected)) return ESP_ERR_INVALID_STATE;
     tx.next().schedTasks[index].lastRun = epoch;
-    return tx.commit();
+    esp_err_t err = tx.commit();
+    if (err != ESP_OK) keep_sched_run_marker(index, epoch, &expected, err);
+    return err;
 }
 
 esp_err_t idf_config_set_sched_last(int index, uint32_t epoch)
@@ -1146,7 +1205,9 @@ esp_err_t idf_config_set_sched_last(int index, uint32_t epoch)
     ConfigTransaction tx;
     if (tx.error() != ESP_OK) return tx.error();
     tx.next().schedTasks[index].lastRun = epoch;
-    return tx.commit();
+    esp_err_t err = tx.commit();
+    if (err != ESP_OK) keep_sched_run_marker(index, epoch, nullptr, err);
+    return err;
 }
 
 esp_err_t idf_config_set_net_led_enabled(IdfModemId sim, bool enabled)
@@ -1503,32 +1564,20 @@ esp_err_t idf_config_save_wifi_networks(const IdfWifiNetwork nets_in[IDF_MAX_WIF
 
 esp_err_t idf_config_save_account(const std::string& user, const std::string& pass)
 {
-    esp_err_t mutex_err = ensure_config_mutex();
-    if (mutex_err != ESP_OK) return mutex_err;
-
     std::string next_user = user;
     std::string next_pass = pass;
     limit_utf8_bytes(next_user, 64);
     limit_utf8_bytes(next_pass, 128);
 
-    if (is_blank(next_user) || is_blank(next_pass)) {
-        xSemaphoreTake(s_config_mutex, portMAX_DELAY);
-        if (is_blank(next_user)) next_user = s_config.webUser;
-        if (is_blank(next_pass)) next_pass = s_config.webPass;
-        xSemaphoreGive(s_config_mutex);
-    }
-    if (is_blank(next_user)) next_user = IDF_DEFAULT_WEB_USER;
-    if (is_blank(next_pass)) next_pass = IDF_DEFAULT_WEB_PASS;
-
+    // 先取得持久化事务再回填空白字段：与上游 1.1.8 一致，避免锁外读到被并发保存覆盖的旧值
     ConfigTransaction tx;
     if (tx.error() != ESP_OK) return tx.error();
-    esp_err_t err = ESP_OK;
-    if (err == ESP_OK) {
-        xSemaphoreTake(s_config_mutex, portMAX_DELAY);
-        tx.next().webUser = next_user;
-        tx.next().webPass = next_pass;
-        xSemaphoreGive(s_config_mutex);
-    }
+    if (is_blank(next_user)) next_user = tx.next().webUser;
+    if (is_blank(next_pass)) next_pass = tx.next().webPass;
+    if (is_blank(next_user)) next_user = IDF_DEFAULT_WEB_USER;
+    if (is_blank(next_pass)) next_pass = IDF_DEFAULT_WEB_PASS;
+    tx.next().webUser = next_user;
+    tx.next().webPass = next_pass;
     return tx.commit();
 }
 
@@ -1571,10 +1620,7 @@ esp_err_t idf_config_save_email(bool enabled, const std::string& server, int por
                                 const std::string& user, const std::string& pass,
                                 const std::string& send_to, bool preserve_blank_pass)
 {
-    esp_err_t mutex_err = ensure_config_mutex();
-    if (mutex_err != ESP_OK) return mutex_err;
-
-    std::string next_server = trim_copy(server);
+    std::string next_server = idf_util_trim_copy(server);
     std::string next_user = user;
     std::string next_pass = pass;
     std::string next_send_to = send_to;
@@ -1584,41 +1630,28 @@ esp_err_t idf_config_save_email(bool enabled, const std::string& server, int por
     limit_utf8_bytes(next_pass, 256);
     limit_utf8_bytes(next_send_to, 256);
 
-    if (preserve_blank_pass && is_blank(next_pass)) {
-        xSemaphoreTake(s_config_mutex, portMAX_DELAY);
-        next_pass = s_config.smtpPass;
-        xSemaphoreGive(s_config_mutex);
-    }
-
+    // 先取得持久化事务再回填空白密码：与上游 1.1.8 一致，避免锁外读到旧值
     ConfigTransaction tx;
     if (tx.error() != ESP_OK) return tx.error();
-    esp_err_t err = ESP_OK;
-    if (err == ESP_OK) {
-        xSemaphoreTake(s_config_mutex, portMAX_DELAY);
-        tx.next().smtpServer = next_server;
-        tx.next().smtpPort = next_port;
-        tx.next().smtpUser = next_user;
-        tx.next().smtpPass = next_pass;
-        tx.next().smtpSendTo = next_send_to;
-        tx.next().emailEnabled = enabled;
-        xSemaphoreGive(s_config_mutex);
-    }
+    if (preserve_blank_pass && is_blank(next_pass)) next_pass = tx.next().smtpPass;
+    tx.next().smtpServer = next_server;
+    tx.next().smtpPort = next_port;
+    tx.next().smtpUser = next_user;
+    tx.next().smtpPass = next_pass;
+    tx.next().smtpSendTo = next_send_to;
+    tx.next().emailEnabled = enabled;
     return tx.commit();
 }
 
 static void normalize_push_channel_for_save(IdfPushChannel& ch, int index)
 {
     ch.type = (ch.type >= 1 && ch.type <= 10) ? ch.type : 1;
-    ch.url = trim_copy(ch.url);
-    ch.name = trim_copy(ch.name);
-    ch.key1 = trim_copy(ch.key1);
-    ch.key2 = trim_copy(ch.key2);
+    ch.url = idf_util_trim_copy(ch.url);
+    ch.name = idf_util_trim_copy(ch.name);
+    ch.key1 = idf_util_trim_copy(ch.key1);
+    ch.key2 = idf_util_trim_copy(ch.key2);
     if (ch.name.empty()) ch.name = channel_default_name(index);
-    if (ch.type == 2 && ch.key1.empty() && !ch.url.empty() && !looks_like_url(ch.url)) {
-        ch.key1 = ch.url;
-        ch.url.clear();
-    }
-    if (ch.type == 6 && ch.key1.empty() && !ch.url.empty() && !looks_like_url(ch.url)) {
+    if ((ch.type == 2 || ch.type == 6) && ch.key1.empty() && !ch.url.empty() && !looks_like_url(ch.url)) {
         ch.key1 = ch.url;
         ch.url.clear();
     }
@@ -1705,7 +1738,7 @@ esp_err_t idf_config_save_keepalive(IdfModemId sim, bool enabled, int interval_d
 
     std::string next_target = target;
     std::string next_url = url.empty() ? std::string(IDF_KEEPALIVE_DEFAULT_URL) : url;
-    std::string next_profile = trim_copy(profile);
+    std::string next_profile = idf_util_trim_copy(profile);
     limit_utf8_bytes(next_target, 64);
     limit_utf8_bytes(next_url, 256);
     limit_utf8_bytes(next_profile, 64);
@@ -1852,9 +1885,7 @@ esp_err_t idf_config_save_sim(IdfModemId sim, bool data_enabled, bool roaming_en
         for (const auto& old : current.credentials) {
             if (old.iccid != next_credentials[i].iccid) continue;
             if (next_credentials[i].pin.empty()) next_credentials[i].pin = old.pin;
-            else if (next_credentials[i].pin != old.pin) next_credentials[i].pinFailedAttempts = 0;
             if (next_credentials[i].puk.empty()) next_credentials[i].puk = old.puk;
-            else if (next_credentials[i].puk != old.puk) next_credentials[i].pukFailedAttempts = 0;
             if (!reset_pin && next_credentials[i].pin == old.pin) next_credentials[i].pinFailedAttempts = old.pinFailedAttempts;
             if (!reset_puk && next_credentials[i].puk == old.puk) next_credentials[i].pukFailedAttempts = old.pukFailedAttempts;
             break;

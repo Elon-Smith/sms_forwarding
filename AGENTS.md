@@ -10,7 +10,7 @@ This file provides guidance to Codex (Codex.ai/code) when working with code in t
 
 ## What This Is
 
-ESP32-C3 firmware for a low-cost SMS forwarder. A 4G/LTE modem (ML307R-DC) receives SMS over UART/AT; the ESP32-C3 decodes PDU, then forwards the message over WiFi to email (SMTP) and up to 5 simultaneous push channels, and serves a web UI for config/diagnostics.
+ESP32-C3 firmware for a low-cost SMS forwarder. Two 4G/LTE modems (ML307C-DC; SIM1 on UART1, SIM2 on UART0) receive SMS over UART/AT; the ESP32-C3 decodes PDU, then forwards the message over WiFi to email (SMTP) and up to 5 simultaneous push channels, and serves a web UI for config/diagnostics.
 
 The firmware is now native **ESP-IDF only**. The former Arduino fallback sketch has been removed. Keep inline docs/comments in Chinese when editing source files.
 
@@ -20,11 +20,12 @@ Local ESP-IDF helper:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\idf.ps1 build
+powershell -ExecutionPolicy Bypass -File tools\idf.ps1 build -Target esp32s3
 powershell -ExecutionPolicy Bypass -File tools\idf.ps1 flash -Port COM5
 powershell -ExecutionPolicy Bypass -File tools\idf.ps1 monitor -Port COM5
 ```
 
-The helper loads ESP-IDF 5.5.5, applies the repository-managed Mbed TLS compatibility patch at `patches/idf5.5.5/`, uses Ninja parallelism, and writes generated files to `build/idf5.5.5` with configuration at `build/sdkconfig.idf5.5.5`.
+The helper loads ESP-IDF 5.5.5, applies the repository-managed Mbed TLS compatibility patch at `patches/idf5.5.5/`, uses Ninja parallelism, and writes generated files to `build/idf5.5.5` with configuration at `build/sdkconfig.idf5.5.5`. Hardware pins live in `main/Kconfig.projbuild` with C3 defaults in `sdkconfig.defaults.esp32c3`; `components/idf_board` validates the dual-modem pin set at compile time.
 
 Required ESP-IDF: **v5.5.5**. The firmware targets this SDK's native Mbed TLS 3.6.6. Do not use IDF 6.x headers, binaries, patches or build caches. CI uses the fixed `espressif/idf:v5.5.5` image and applies the same patch after checking that its source context applies cleanly.
 

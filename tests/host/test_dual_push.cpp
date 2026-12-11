@@ -28,6 +28,8 @@ void cancel_forward_completion(uint32_t id){failed.push_back(id);}
 void note_forward_target_success(uint32_t id){completed.push_back(id);}
 void note_channel_result(int,bool){}
 void idf_inbox_set_forwarded(uint32_t,bool){}
+enum IdfInboxStatus : uint8_t {IDF_INBOX_PENDING=0,IDF_INBOX_FORWARDED=1,IDF_INBOX_DROPPED=2,IDF_INBOX_FAILED=3};
+std::vector<uint32_t> failed_status;void idf_inbox_set_status(uint32_t id,IdfInboxStatus s){if(s==IDF_INBOX_FAILED)failed_status.push_back(id);}
 void idf_logf(const char*,...){}
 uint32_t backoff_seconds(int,uint32_t){return 10;}
 bool send_to_channel(IdfModemId sim,const IdfPushChannel&,const char*,const char* text,const char*,bool,const std::string& receiver){

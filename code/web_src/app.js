@@ -266,16 +266,15 @@ if (cardSelect) cardSelect.value = String(selectedSim);
         SMTP_SERVER: htmlEsc(c.smtpServer || ''), SMTP_PORT: String(c.smtpPort || 465),
         SMTP_USER: htmlEsc(c.smtpUser || ''), SMTP_PASS: htmlEsc(c.smtpPass || ''), SMTP_SEND_TO: htmlEsc(c.smtpSendTo || ''),
         ADMIN_PHONE: htmlEsc(c.adminPhone || ''), NUMBER_BLACK_LIST: htmlEsc(c.numberBlackList || ''), FORWARD_RULES: htmlEsc(c.forwardRules || ''),
-        SMTP_CHECK: c.emailConfigured ? '已配置' : '未配置', EMAIL_EN: checked(c.emailEnabled), PUSH_EN: checked(c.pushEnabled),
-        MODEM_CHECK: c.modemReady ? '已就绪' : '未就绪', PUSH_COUNT: String(c.pushEnabledCount || 0), INBOX_MAX: String(c.inboxMax || ''),
-        NTP: htmlEsc(c.ntpServer || ''), MDNS_HOST: htmlEsc(c.mdnsHost || 'sms'), RB_CHECKED: checked(c.rebootEnabled), RB_HOUR: String(c.rebootHour == null ? 3 : c.rebootHour),
+        EMAIL_EN: checked(c.emailEnabled), PUSH_EN: checked(c.pushEnabled),
+        NTP: htmlEsc(c.ntpServer || ''), MDNS_HOST: htmlEsc(c.mdnsHost || 'sms'), RB_CHECKED: checked(c.rebootEnabled), RB_HOUR: String(c.rebootHour == null ? 4 : c.rebootHour),
         HB_CHECKED: checked(c.hbEnabled), HB_HOUR: String(c.hbHour == null ? 9 : c.hbHour), TZ_OPTIONS: function(){ return buildTzOptions(c.tzOffsetMin); },
         SMS_HEALTH_CHECKED: checked(c.smsHealthEnabled), SMS_HEALTH_HOUR: String(c.smsHealthHour == null ? 10 : c.smsHealthHour), SMS_HEALTH_NOTIFY_CHECKED: checked(c.smsHealthNotify !== false),
         DATA_CHECKED: checked(c.dataEnabled), ROAMING_CHECKED: checked(c.roamingEnabled !== false),
         APN: htmlEsc(c.apn || ''), PHONE_NUMBER: htmlEsc(c.phoneNumber || ''),
-        OPERATOR_PLMN: htmlEsc(c.operatorPlmn || ''), KA_PROFILE: htmlEsc(c.kaProfile || ''), PUSH_CHANNELS: function(){ return buildPushChannels(c.pushChannels); },
+        OPERATOR_PLMN: htmlEsc(c.operatorPlmn || ''), PUSH_CHANNELS: function(){ return buildPushChannels(c.pushChannels); },
         WIFI_NETWORKS: function(){ return buildWifiNetworks(c.wifiNetworks); }, WIFI_TX_POWER_OPTIONS: function(){ return buildWifiTxPowerOptions(c.wifiTxPowerQuarterDbm); }, SIM_CREDENTIALS: function(){ return buildSimCredentials(c.simCredentials); },
-        NETLED_CHECKED: checked(c.netLedEnabled !== false), CALLNOTIFY_CHECKED: checked(c.callNotifyEnabled !== false), UPTIME: htmlEsc(c.uptimeText || '')
+        NETLED_CHECKED: checked(c.netLedEnabled !== false), CALLNOTIFY_CHECKED: checked(c.callNotifyEnabled !== false)
       };
       // 只生成当前模板需要的表单，同一占位符重复出现时复用结果。
       return html.replace(/%([A-Z0-9_]{2,})%/g, function(m, k){
@@ -314,6 +313,14 @@ if (cardSelect) cardSelect.value = String(selectedSim);
       if (t && t.classList.contains('loading') && t.classList.contains('show')) {
         showToast('任务已转入后台继续执行，可稍后回到该页面查看结果', 'info');
       }
+      closeMsgDrawer();
+      closeSmsModal();
+    }
+    function syncSmsTabs() {
+      var recv = document.getElementById('tabRecv');
+      var sent = document.getElementById('tabSent');
+      if (recv) recv.classList.toggle('active', smsBox === 'recv');
+      if (sent) sent.classList.toggle('active', smsBox === 'sent');
     }
     function panelHook(name) {
       if (name === 'log') { initLogPanel(); } else { stopLogPoll(); }
@@ -321,7 +328,7 @@ if (cardSelect) cardSelect.value = String(selectedSim);
       if (name === 'inbox') { inboxInitScope(); smsTab(smsBox); }
       if (name === 'keepalive' || name === 'settings') kaLoadStatus();
       if (name === 'keepalive') stLoadStatus();
-      if (name === 'sim') { wifiPrefill(); esimLoadStatus(); loadStatus(); startStatusPoll(); }
+      if (name === 'sim') { esimLoadStatus(); loadStatus(); startStatusPoll(); }
       if (name === 'push') { for (var i = 0; i < 5; i++) { toggleChannel(i); updateTypeHint(i); } setupChannels(); parseFwdRules(); renderRules(); }
       if (name === 'atterm') bindAtTerminal();
     }
@@ -1462,7 +1469,6 @@ if (cardSelect) cardSelect.value = String(selectedSim);
       return new Date((ep + devTz * 60) * 1000).toISOString().slice(11, 19);
     }
     function fmtRsrp(r) { if (r == null || r >= 0 || r < -200) return '--'; return r + ' dBm'; }
-    function fmtBer(b) { return (b == null || b >= 99) ? '99 (未知)' : String(b); }
     function fmtDb(v, unit) { if (v == null || v === 999 || v < -200) return '--'; return v + (unit || ' dB'); }
     function fmtUptime(s) { var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60; return h + ':' + ('0' + m).slice(-2) + ':' + ('0' + x).slice(-2); }
     // ESP-IDF esp_reset_reason_t 显示名；11=USB 外设复位，常见于 USB 串口/下载/主机重新枚举。
@@ -1591,6 +1597,7 @@ if (cardSelect) cardSelect.value = String(selectedSim);
         ovSet('dvHeap', kb(d.freeHeap) + ' · 最低 ' + kb(d.minFreeHeap));
         window.__upt = d.uptime; ovSet('dvUptime', fmtUptime(d.uptime)); ovSet('dvEspVer', d.version);
         ovSet('dvTemp', (d.chipTemp != null ? d.chipTemp + ' ℃' : '--'));
+        if (d.chipModel) ovSet('dvTempLabel', '芯片温度（' + d.chipModel + ' 片内）');
         ovSet('dvMfr', pendingValue(d.mfr, d.identityFresh, d)); ovSet('dvModel', pendingValue(d.model, d.identityFresh, d)); ovSet('dvFw', pendingValue(d.fwver, d.identityFresh, d));
         // SIM 卡信息
         ovSet('tOp', d.operator || (d.modemInitPhase === 'sampling' ? '读取中' : (d.identityFresh ? '未读到' : (d.modemReady ? '未刷新' : modemPhaseText(d))))); ovSet('tModem', modemPhaseText(d));
@@ -1606,6 +1613,8 @@ if (cardSelect) cardSelect.value = String(selectedSim);
           simLock.className = 'result-box ' + (d.simState === 'ready' ? 'result-success' : (d.simState === 'pin' || d.simState === 'puk' ? 'result-error' : 'result-info'));
         }
         renderNetworkConnection(d);
+        var ssidIn = document.getElementById('wifiSsidIn');
+        if (ssidIn && d.ssid && !d.apMode && !ssidIn.value) ssidIn.value = d.ssid;
         // WiFi 详细信息卡片(独立卡，原"网络与SIM"里的 WiFi 行已移出)
         ovSet('wfSsid', d.ssid || '--');
         ovSet('wfIp', d.ip || '--'); ovSet('wfGw', d.gw || '--'); ovSet('wfMask', d.mask || '--');
@@ -1621,10 +1630,9 @@ if (cardSelect) cardSelect.value = String(selectedSim);
         ovSet('cfgEmail', d.emailEnabled ? (d.emailConfigured ? '已配置' : '未配置') : '已关闭');
         ovSet('cfgPush', d.pushEnabled ? ((d.pushEnabledCount || 0) + ' 个已启用') : '已关闭');
         ovSet('cfgAdmin', d.adminPhone || '--');
-        if (d.apMode) {
-          var lv = document.getElementById('ovLive');
-          if (lv) { lv.textContent = '● 配网模式（请到 WiFi 设置配置网络）'; lv.style.color = 'var(--error)'; }
-          if (!apHandled) { apHandled = true; switchPanel('sim'); }  // WiFi 配网表单在 SIM/网络页
+        if (d.apMode && !apHandled) {
+          apHandled = true;
+          switchPanel('sim');  // WiFi 配网表单在 SIM/网络页
         }
       }).catch(function() {
         if (seq !== statusSeq) return;
@@ -1632,9 +1640,6 @@ if (cardSelect) cardSelect.value = String(selectedSim);
         if (sample) modemSampleRequestFailed();
         if (timedOut) { ovSet('ovRefresh', '刷新超时'); return; }
         ovSet('ovRefresh', '刷新失败');
-        if (statusFailCount >= 3) {
-          var e = document.getElementById('ovLive'); if (e) { e.textContent = '● 离线'; e.style.color = 'var(--error)'; }
-        }
       }).then(function() {
         if (seq !== statusSeq) return;
         finished = true;
@@ -1683,9 +1688,7 @@ if (cardSelect) cardSelect.value = String(selectedSim);
     var smsBox = 'recv';
     function smsTab(b) {
       smsBox = b;
-      var recv = document.getElementById('tabRecv'), sentTab = document.getElementById('tabSent');
-      if (recv) recv.classList.toggle('active', b === 'recv');
-      if (sentTab) sentTab.classList.toggle('active', b === 'sent');
+      syncSmsTabs();
       loadMessages();
     }
     function inboxScopeValue() { return (document.getElementById('inboxScope') || {}).value === 'all' ? 'all' : 'current'; }
@@ -1693,24 +1696,40 @@ if (cardSelect) cardSelect.value = String(selectedSim);
       var sel = document.getElementById('inboxScope');
       if (sel && sel.options && sel.options.length) sel.options[0].textContent = '仅 SIM' + selectedSim;
     }
-    // 验证码提取：短信须含验证码类关键词才提取(营销/通知类不出芯片)，
-    // 并跳过日期/时间片段(15/07/2026、2026-07-06、12:30)与更长数字串(订单号/手机号)，
-    // 优先取关键词之后最近的 4-8 位独立数字串(G-123456 类前置码退回首个候选)
-    function otpExtract(t) {
+    function inboxStatusInfo(m) {
+      var st = (m && m.status) || (m && m.fwd ? 'forwarded' : 'pending');
+      if (st === 'forwarded') return { text: '已转发', cls: ' ok' };
+      if (st === 'dropped') return { text: '已丢弃', cls: '' };
+      if (st === 'failed') return { text: '转发失败', cls: ' bad' };
+      return { text: '待处理', cls: ' wait' };
+    }
+    // 验证码提取：返回 { code, index }，用于精确切片高亮，避免误高亮正文前置的订单号或日期片段
+    function otpExtractMatch(t) {
       t = String(t);
       var kw = t.search(/[验驗][证證][码碼]|[校检檢][验驗][码碼]|[动動][态態]密?[码碼]|[确確][认認][码碼]|激活[码碼]|安全[码碼]|取件[码碼]|[授][权權][码碼]|[随隨][机機][码碼]|短信[码碼]|登[录錄入][码碼]|一次性|verif|one[- ]?time|otp|passcode|auth code|security code|\b2fa\b|\bcode\b|\bpin\b/i);
-      if (kw < 0) return '';
-      var re = /\d{4,8}/g, m, first = '', after = '';
+      if (kw < 0) return null;
+      var re = /\d{4,8}/g, m, first = null, after = null;
       while ((m = re.exec(t))) {
         var s = m[0], i = m.index, j = i + s.length;
         var prev = i > 0 ? t.charAt(i - 1) : '', next = j < t.length ? t.charAt(j) : '';
         if (/\d/.test(prev) || /\d/.test(next)) continue;                    // 更长数字串的一段
         if (/[\/:.\-]/.test(prev) && /\d/.test(t.charAt(i - 2) || '')) continue;  // 日期/时间后半段
         if (/[\/:.\-]/.test(next) && /\d/.test(t.charAt(j + 1) || '')) continue;  // 日期/时间前半段
-        if (!first) first = s;
-        if (i > kw) { after = s; break; }
+        if (!first) first = { code: s, index: i };
+        if (i > kw) { after = { code: s, index: i }; break; }
       }
       return after || first;
+    }
+    function otpExtract(t) {
+      var hit = otpExtractMatch(t);
+      return hit ? hit.code : '';
+    }
+    function formatSmsBodyHtml(text, otpHit) {
+      var raw = String(text || '');
+      if (!otpHit || !otpHit.code || otpHit.index < 0) return htmlEsc(raw);
+      return htmlEsc(raw.slice(0, otpHit.index)) +
+        '<mark>' + htmlEsc(otpHit.code) + '</mark>' +
+        htmlEsc(raw.slice(otpHit.index + otpHit.code.length));
     }
     function htmlEsc(s) { return String(s).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
     // 设备页面是 http 局域网地址，浏览器只在 https/localhost 提供 navigator.clipboard；
@@ -1789,10 +1808,11 @@ if (cardSelect) cardSelect.value = String(selectedSim);
           var h = document.createElement('div'); h.className = 'msg-head';
           var s = document.createElement('span'); s.className = 'msg-sender';
           var right = document.createElement('span'); right.style.display = 'flex'; right.style.gap = '6px'; right.style.alignItems = 'center';
-          var otp = sent ? '' : otpExtract(m.text || '');
+          var otpHit = sent ? null : otpExtractMatch(m.text || '');
+          var otp = otpHit ? otpHit.code : '';
           if (otp) {
             var oc = document.createElement('span'); oc.className = 'msg-chip otp'; oc.textContent = otp; oc.title = '点击复制验证码';
-            oc.onclick = function(ev){ ev.stopPropagation(); copyText(otp, oc); };
+            oc.onclick = function(ev){ ev.stopPropagation(); copyText(otp); };
             right.appendChild(oc);
           }
           var chip = document.createElement('span'); chip.className = 'msg-chip';
@@ -1801,7 +1821,8 @@ if (cardSelect) cardSelect.value = String(selectedSim);
             chip.textContent = m.ok ? '发送成功' : '发送失败'; chip.className += m.ok ? ' ok' : ' bad';
           } else {
             s.textContent = '[SIM' + m.sim + '] ' + (m.sender || '(未知)');
-            chip.textContent = m.fwd ? '已处理' : '待处理'; chip.className += m.fwd ? ' ok' : ' wait';
+            var st = inboxStatusInfo(m);
+            chip.textContent = st.text; chip.className += st.cls;
           }
           right.appendChild(chip);
           h.appendChild(s); h.appendChild(right);
@@ -1809,9 +1830,7 @@ if (cardSelect) cardSelect.value = String(selectedSim);
           t.textContent = fmtEpoch(sent ? m.sent : m.recv);
           // 列表里长正文折叠到 4 行(点开抽屉看全文)，避免一条长短信占满整屏
           var b = document.createElement('div'); b.className = 'msg-body clamp';
-          var body = htmlEsc(m.text || '');
-          if (otp) body = body.replace(otp, '<mark>' + otp + '</mark>');  // otp 为纯数字，先转义再高亮，无注入风险
-          b.innerHTML = body;
+          b.innerHTML = formatSmsBodyHtml(m.text || '', otpHit);
           d.appendChild(h); d.appendChild(t); d.appendChild(b); fragment.appendChild(d);
         });
       box.appendChild(fragment);
@@ -1870,10 +1889,8 @@ if (cardSelect) cardSelect.value = String(selectedSim);
       var confirmationBox = document.getElementById('esimConfirmationBox');
       var confirmationInput = document.getElementById('esimConfirmationCode');
       var confirmationSubmit = document.getElementById('esimConfirmationSubmitBtn');
-      if (!host || !matching || !status || !start) return;
-      status.hidden = true;  // 下载过程由统一 toast 反馈，卡片保留安装信息与确认码输入。
-      host.textContent = d.installHost || '--';
-      matching.textContent = d.installMatchingIdMasked || '--';
+      if (!host || !matching || !start) return;
+      if (status) status.hidden = true;  // 下载过程由统一 toast 反馈，卡片保留安装信息与确认码输入。
       var busy = !!(d.jobQueued || d.jobRunning);
       var active = busy && d.action === 'install-start';
       var waitingConfirmation = active && d.installPhase === 'waiting_confirmation';
@@ -1881,6 +1898,8 @@ if (cardSelect) cardSelect.value = String(selectedSim);
       var capability = document.getElementById('esimCapability');
       if (capability) capability.textContent = d.capability === 1 ? '已识别 eSIM，可下载和切换配置文件。' : d.capability < 0 ? '此模组或卡片不支持 eSIM，相关操作不可用。' : '尚未检测 eSIM 能力：点击“查询 eSIM 信息”检测；普通 SIM 卡无需操作。';
       start.title = d.capability === 1 ? "" : "请先查询并确认 eSIM 能力";
+      host.textContent = (!busy && d.action !== 'install-start') ? '--' : (d.installHost || '--');
+      matching.textContent = (!busy && d.action !== 'install-start') ? '--' : (d.installMatchingIdMasked || '--');
       if (confirmationBox && confirmationInput && confirmationSubmit) {
         confirmationBox.style.display = waitingConfirmation ? '' : 'none';
         if (!waitingConfirmation) confirmationInput.value = '';
@@ -1888,20 +1907,6 @@ if (cardSelect) cardSelect.value = String(selectedSim);
         confirmationInput.oninput = function() {
           confirmationSubmit.disabled = !this.value.trim();
         };
-      }
-      if (d.action === 'install-start' && d.jobMessage) {
-        status.className = 'result-box ' + (active ? 'result-loading' : (d.jobSuccess ? 'result-success' : 'result-error'));
-        status.textContent = d.jobMessage;
-      } else if (busy) {
-        status.className = 'result-box result-loading';
-        status.textContent = d.jobMessage || '其它 eSIM 任务执行中';
-      } else if (!busy && (!d.action || d.action !== 'install-start')) {
-        status.className = 'result-box result-info';
-        status.textContent = '尚未提交下载任务';
-      }
-      if (!busy && d.action !== 'install-start') {
-        host.textContent = '--';
-        matching.textContent = '--';
       }
     }
     function esimRender(d) {
@@ -2055,7 +2060,7 @@ if (cardSelect) cardSelect.value = String(selectedSim);
       var card = document.getElementById('networkCurrent');
       if (!card) return;
       ovSet('networkSsid', d.apMode ? '配网热点已开启' : (d.ssid || '尚未连接 WiFi'));
-      ovSet('networkConnection', d.apMode ? '添加 WiFi 网络，让设备接入互联网' : (d.wifiConnected ? '已连接 · ' + (d.ip || '--') + (d.rssi ? ' · ' + d.rssi + ' dBm' : '') : '连接中，请稍候'));
+      ovSet('networkConnection', d.apMode ? '添加 WiFi 网络，让设备接入互联网' : (d.wifiConnected ? '已连接 · ' + (d.ip || '--') + ' · ' + (d.rssi != null ? d.rssi : '--') + ' dBm' : '连接中，请稍候'));
       // 配网模式只自动展开一次，轮询不会打断用户手动收起。
       var details = document.getElementById('wifiConnectDetails');
       if (details && d.apMode && !details.dataset.provisioningShown) {
@@ -2104,13 +2109,6 @@ if (cardSelect) cardSelect.value = String(selectedSim);
       csrfFetch('/wificonfig', {method:'POST', cache:'no-store', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:body}).then(jsonOrThrow).then(function(d) {
         setResult(r, 'result-box ' + (d.success ? 'result-success' : 'result-error'), d.message);
       }).catch(function(){ setResult(r, 'result-box result-info', '设备正在重启，请连接目标 WiFi 后重新访问设备'); });
-    }
-    function wifiPrefill() {
-      simFetch('/status?_=' + Date.now(), {cache:'no-store'}).then(jsonOrThrow).then(function(d) {
-        var ssidIn = document.getElementById('wifiSsidIn');
-        if (ssidIn && d.ssid && !d.apMode && !ssidIn.value) ssidIn.value = d.ssid;
-        renderNetworkConnection(d);
-      }).catch(function(){});
     }
     function buildWifiNetworks(nets) {
       nets = nets || [];
@@ -2359,22 +2357,23 @@ if (cardSelect) cardSelect.value = String(selectedSim);
       if (!drawerBody || !drawer || !bg) return;
       var sent = (box === 'sent');
       var who = sent ? (m.target || '(未知)') : (m.sender || '(未知)');
-      var otp = sent ? '' : otpExtract(m.text || '');
+      var otpHit = sent ? null : otpExtractMatch(m.text || '');
+      var otp = otpHit ? otpHit.code : '';
+      var statusText = sent ? (m.ok ? '发送成功' : '发送失败') : inboxStatusInfo(m).text;
       var h = '<div class="dk">' + (sent ? '发送 SIM' : '接收 SIM') + '</div><div class="dv">SIM' + Number(m.sim || selectedSim) + '</div><div class="dk">' + (sent ? '目标' : '发件人') + '</div>' +
               '<div class="dv">' + htmlEsc(who) + ' <span class="msg-chip" id="drawerCopyWho" style="cursor:pointer;">复制号码</span></div>';
       h += '<div class="dk">时间</div><div class="dv">' + fmtEpochFull(sent ? m.sent : m.recv) + '</div>';
-      h += '<div class="dk">状态</div><div class="dv">' + (sent ? (m.ok ? '发送成功' : '发送失败') : (m.fwd ? '已处理' : '待处理')) + '</div>';
+      h += '<div class="dk">状态</div><div class="dv">' + statusText + '</div>';
       h += '<div class="dk">正文长度</div><div class="dv">' + String((m.text || '').length) + ' 字符</div>';
       if (otp) h += '<div class="dk">验证码</div><div class="dv"><span class="otpcode" onclick="copyText(\'' + otp + '\', this)">' + otp + '</span></div>';
-      var bh = htmlEsc(m.text || ''); if (otp) bh = bh.replace(otp, '<mark>' + otp + '</mark>');
-      h += '<div class="dfull">' + bh + '</div><div class="btn-row">';
+      h += '<div class="dfull">' + formatSmsBodyHtml(m.text || '', otpHit) + '</div><div class="btn-row">';
       if (!sent) h += '<button class="btn btn-primary btn-sm" onclick="resendMsg(' + Number(id) + ',' + Number(m.sim || selectedSim) + ')">重新转发</button>';
-      if (!sent) h += '<button class="btn btn-danger btn-sm" onclick="deleteMsg(' + Number(id) + ',' + Number(m.sim || selectedSim) + ')">删除</button>';
       if (sent) h += '<button class="btn btn-primary btn-sm" id="drawerSendAgain">再发一次</button>';
+      h += '<button class="btn btn-danger btn-sm" onclick="deleteMsg(' + Number(id) + ',' + Number(m.sim || selectedSim) + ',' + (sent ? 'true' : 'false') + ')">删除</button>';
       h += '<button class="btn btn-secondary btn-sm" id="drawerCopyFull">复制全文</button></div><div class="result-box" id="drawerRes"></div>';
       drawerBody.innerHTML = h;
-      var cf = document.getElementById('drawerCopyFull'); if (cf) cf.onclick = function(){ copyText(m.text || '', cf); };
-      var cw = document.getElementById('drawerCopyWho'); if (cw) cw.onclick = function(){ copyText(who, cw); };
+      var cf = document.getElementById('drawerCopyFull'); if (cf) cf.onclick = function(){ copyText(m.text || ''); };
+      var cw = document.getElementById('drawerCopyWho'); if (cw) cw.onclick = function(){ copyText(who); };
       // 已发送短信一键回填到发送弹窗，改两个字就能再发
       var sa = document.getElementById('drawerSendAgain');
       if (sa) sa.onclick = function() {
@@ -2410,9 +2409,10 @@ if (cardSelect) cardSelect.value = String(selectedSim);
       }).catch(function(e){ setResult(r, 'result-box result-error', '请求失败：' + errText(e)); })
         .then(function(){ resendBusy = false; });
     }
-    function deleteMsg(id, sim) {
-      if (!confirm('确定删除这条短信？')) return;
-      csrfFetch('/delete?id=' + id + '&sim=' + (sim || selectedSim), { method: 'POST', cache:'no-store' }).then(jsonOrThrow).then(function(d) {
+    function deleteMsg(id, sim, isSent) {
+      if (!confirm(isSent ? '确定删除这条已发送记录？' : '确定删除这条短信？')) return;
+      var url = '/delete?id=' + id + '&sim=' + (sim || selectedSim) + (isSent ? '&box=sent' : '');
+      csrfFetch(url, { method: 'POST', cache:'no-store' }).then(jsonOrThrow).then(function(d) {
         if (d.success) { showToast(d.message || '短信已删除', 'ok'); closeMsgDrawer(); loadMessages(); }
         else { var r = document.getElementById('drawerRes'); if (r) { setResult(r, 'result-box result-error', d.message); } }
       }).catch(function(e){ var r = document.getElementById('drawerRes'); if (r) { setResult(r, 'result-box result-error', '请求失败：' + errText(e)); } });

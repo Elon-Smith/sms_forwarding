@@ -24,6 +24,7 @@
 #include "idf_log.h"
 #include "idf_util.h"
 #include "nvs.h"
+#include "sdkconfig.h"
 #include "lwip/inet.h"
 #include "lwip/sockets.h"
 
@@ -130,6 +131,7 @@ bool s_uart_wait_cmt_pdu = false;
 int64_t s_uart_wait_cmt_until_us = 0;
 bool s_started = false;
 std::atomic<int> s_reset_request{0};  // 1=AT软重启，2=EN硬重启；由模组任务执行
+std::atomic<uint32_t> s_reset_completed_seq{0};  // 每次重启流程结束递增，消除 phase 竞态
 bool s_data_mode_retry_pending = false;
 uint8_t s_data_mode_retry_count = 0;
 TickType_t s_next_data_mode_retry = 0;
@@ -248,11 +250,7 @@ std::string line_containing(const std::string& resp, size_t pos)
     size_t end = resp.find('\n', pos);
     if (end == std::string::npos) end = resp.size();
     std::string line = resp.substr(start, end - start);
-    size_t s = 0;
-    while (s < line.size() && isspace(static_cast<unsigned char>(line[s]))) ++s;
-    size_t e = line.size();
-    while (e > s && isspace(static_cast<unsigned char>(line[e - 1]))) --e;
-    return line.substr(s, e - s);
+    return idf_util_trim_copy(line);
 }
 
 bool line_is_payload(const std::string& line, const char* cmd)
@@ -511,11 +509,11 @@ void save_identity_cache(const std::string& imei, const std::string& iccid)
 
 void append_urc_text(const std::string& raw, int64_t received_us = 0)
 {
+    if (raw.empty() || !s_urc_mutex) return;
     // 内部元数据随 URC 一起排队，避免旧短信稍后处理时被误认为探测发送后的新回复。
     char stamp[80];
     snprintf(stamp, sizeof(stamp), "@CARDGEN:%lu\n@RXUS:%lld\n", static_cast<unsigned long>(idf_modem_get_status().generation), static_cast<long long>(received_us ? received_us : esp_timer_get_time()));
     std::string text = std::string(stamp) + raw;
-    if (raw.empty() || !s_urc_mutex) return;
     if (xSemaphoreTake(s_urc_mutex, pdMS_TO_TICKS(100)) != pdTRUE) return;
     if (text.size() >= URC_BUFFER_MAX) {
         // 长 AT 响应里夹 URC 时，整段转存会突破缓冲上限；保留尾部且尽量从完整行开始。
@@ -541,7 +539,8 @@ void append_urc_text(const std::string& raw, int64_t received_us = 0)
 
 bool looks_like_pdu_line(const std::string& line)
 {
-    if (line.size() < 32 || (line.size() & 1) != 0) return false;
+    // 最短合法空 SCA + 1~2 位号码 + 空/单字符 SMS-DELIVER TPDU 约 28~30 个 hex 字符
+    if (line.size() < 28 || (line.size() & 1) != 0) return false;
     return std::all_of(line.begin(), line.end(), [](unsigned char ch) { return isxdigit(ch); });
 }
 
@@ -555,13 +554,17 @@ void preserve_uart_urc_line(const std::string& raw, int64_t received_us)
 
     bool cmt = line.rfind("+CMT:", 0) == 0;
     bool standalone = line.rfind("+CMTI:", 0) == 0 || line.rfind("+CLIP:", 0) == 0 || line == "RING";
-    if (cmt || standalone || (s_uart_wait_cmt_pdu && looks_like_pdu_line(line))) {
+    bool is_pdu = s_uart_wait_cmt_pdu && looks_like_pdu_line(line);
+    if (cmt || standalone || is_pdu) {
         append_urc_text(line + "\r\n", received_us);
     }
     if (cmt) {
         s_uart_wait_cmt_pdu = true;
         s_uart_wait_cmt_until_us = esp_timer_get_time() + 3LL * 1000LL * 1000LL;
-    } else if (s_uart_wait_cmt_pdu && looks_like_pdu_line(line)) {
+    } else if (is_pdu) {
+        s_uart_wait_cmt_pdu = false;
+    } else if (s_uart_wait_cmt_pdu && !standalone && line != "OK" && line != "ERROR") {
+        // 遇到非 PDU 行立即关闭等待态，防止 3 秒内其他 AT 命令返回的长 HEX 响应被误收为 +CMT PDU
         s_uart_wait_cmt_pdu = false;
     }
 }
@@ -2532,6 +2535,7 @@ bool handle_reset_request_if_any(void)
         set_phase("failed");
         idf_log_line("模组重启后 AT 握手失败，等待恢复后补跑初始化");
         s_reinit_pending = true;
+        s_reset_completed_seq.fetch_add(1, std::memory_order_release);
         return true;
     }
     patch = {};
@@ -2546,6 +2550,7 @@ bool handle_reset_request_if_any(void)
         apply_startup_data_mode();
     }
     s_reinit_pending = false;
+    s_reset_completed_seq.fetch_add(1, std::memory_order_release);
     return true;
 }
 
@@ -2711,6 +2716,7 @@ void modem_task(void*)
         }
         int unlock_request = s_sim_unlock_request.exchange(0, std::memory_order_relaxed);
         bool sim_unlock_checked = false;
+        const bool was_sim_ready = sim_ready;
         if (unlock_request != 0) {
             if (!at_channel_idle_now()) {
                 s_sim_unlock_request.store(unlock_request, std::memory_order_relaxed);
@@ -2735,7 +2741,9 @@ void modem_task(void*)
                 ++sim_unlock_retry_level;
             }
         }
-        if (sim_unlock_checked && sim_ready && at_channel_idle_now()) {
+        // 仅在 SIM 从未就绪变为就绪，或当前本就尚未注册时重走注册流程；
+        // 已在网状态下修改 SIM 凭据不应把正常在线的 registered 状态误重置为 registering
+        if (sim_unlock_checked && sim_ready && (!was_sim_ready || !registered) && at_channel_idle_now()) {
             configure_sms_and_registration();
             set_phase("registering");
             apply_startup_data_mode();
@@ -3010,6 +3018,7 @@ IdfModemStatus idf_modem_get_status(void)
     copy.sampleRequested = s_status_sampling.requested();
     copy.sampleCompleted = s_status_sampling.completed();
     copy.sampleRunning = s_status_sampling.running();
+    copy.resetSeq = s_reset_completed_seq.load(std::memory_order_acquire);
     return copy;
 }
 

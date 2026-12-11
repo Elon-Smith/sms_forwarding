@@ -33,7 +33,9 @@ int main(){
     before=idf_inbox_json(false,0,0);std::string sent_before=idf_inbox_json(true,0,0);restart_ram();assert(idf_inbox_json(false,0,0)==before&&idf_inbox_json(true,0,0)==sent_before);
     assert(idf_inbox_json(false,1,1).find("\"sim\":2")==std::string::npos);
     assert(idf_inbox_json(false,1,2).find("\"sim\":1")==std::string::npos);
-    std::string longtext(319,'x');longtext+="中文";auto id=idf_inbox_add(2,"card2","sender",longtext.c_str(),"date");assert(idf_inbox_get_by_id(id,e));assert(e.text==std::string(319,'x')+"...");
+    // 上游 1.1.8 (#41)：正文上限 512B，旧 320B 边界内容完整保留；超限按 UTF-8 边界截断
+    std::string midtext(319,'x');midtext+="中文";auto id=idf_inbox_add(2,"card2","sender",midtext.c_str(),"date");assert(idf_inbox_get_by_id(id,e));assert(e.text==midtext);
+    std::string longtext(511,'x');longtext+="中文";id=idf_inbox_add(2,"card2","sender",longtext.c_str(),"date");assert(idf_inbox_get_by_id(id,e));assert(e.text==std::string(511,'x')+"...");
     flash["inbox"]["bad1"]="x";flash["inbox"]["bad2"]=std::string(2048,'x');restart_ram();assert(flash["inbox"].count("bad1")==0&&flash["inbox"].count("bad2")==0);
     assert(flash["cfg0"]["private"]=="must survive");
     write_failure=true;id=idf_inbox_add(1,"card1","sender","memory only","date");assert(idf_inbox_get_by_id(id,e)&&e.text=="memory only");write_failure=false;

@@ -36,6 +36,10 @@ IdfInboxEntry stored;int deleted=0,forwarded=0;bool queue_ok=true;
 bool query_u32(httpd_req_t*,const char*,uint32_t& id){id=stored.id;return id!=0;}
 bool idf_inbox_get_by_id(uint32_t id,IdfInboxEntry& out){out=stored;return id==stored.id;}
 bool idf_inbox_delete(uint32_t){++deleted;return true;}
+std::string query_box;int deleted_sent=0;IdfInboxStatus last_status=IDF_INBOX_FORWARDED;
+bool get_query_param(httpd_req_t*,const char* key,std::string& out,size_t=192){out=std::string(key)=="box"?query_box:"";return !out.empty();}
+bool idf_sent_delete(uint32_t id,IdfModemId sim){if(id!=stored.id||sim!=stored.sim)return false;++deleted_sent;return true;}
+void idf_inbox_set_status(uint32_t,IdfInboxStatus s){last_status=s;}
 bool idf_push_enqueue_forward(IdfModemId sim,const char*,const char* text,const char*,uint32_t id){assert(sim==stored.sim&&id==stored.id&&text==stored.text);++forwarded;return queue_ok;}
 // @security@
 struct WebFixture {IdfModemId sim_=1;
@@ -68,5 +72,11 @@ int main(){
         r.headers[header]=std::string(512,'x');assert(!origin_allowed(&r));r.headers.erase(header);
         r.error_header=header;assert(!origin_allowed(&r));r.error_header.clear();
     }
-    puts("authentication/AP scope/CSRF, integer bounds, cross-card delete/resend and queue errors passed");
+    // 上游 1.1.8 (#44)：已发信记录只能在发出该记录的卡页面删除；重发入队前置待转发，失败回滚原状态
+    r.headers["X-SMS-CSRF"]="1";query_box="sent";
+    one.handle_delete_message(&r);assert(deleted_sent==0&&r.response.find("false")!=std::string::npos);
+    two.handle_delete_message(&r);assert(deleted_sent==1&&deleted==1&&r.response.find("true")!=std::string::npos);query_box.clear();
+    stored.status=IDF_INBOX_FAILED;queue_ok=true;two.handle_resend_message(&r);assert(last_status==IDF_INBOX_PENDING);
+    queue_ok=false;two.handle_resend_message(&r);assert(last_status==IDF_INBOX_FAILED);
+    puts("authentication/AP scope/CSRF, integer bounds, cross-card delete/resend, sent-box delete and queue errors passed");
 }

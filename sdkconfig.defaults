@@ -1,12 +1,10 @@
-# ESP32-C3 native ESP-IDF defaults for the SMS forwarder port.
+# ESP32-C3 双模组通用默认配置；引脚等芯片专属项见 sdkconfig.defaults.esp32c3。
 # Keep generated sdkconfig under build/ by invoking idf.py with:
 #   idf.py --no-ccache -B build/idf5.5.5 -D "SDKCONFIG=build/sdkconfig.idf5.5.5" build
 
-CONFIG_IDF_TARGET="esp32c3"
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_ota_1m6.csv"
-CONFIG_PARTITION_TABLE_FILENAME="partitions_ota_1m6.csv"
 CONFIG_PARTITION_TABLE_OFFSET=0x8000
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
 CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=4096

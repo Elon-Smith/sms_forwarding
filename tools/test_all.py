@@ -12,9 +12,12 @@ def source_snapshot():
 def test_cases(output,require_sdk=False):
     tests=[(n,[sys.executable,'-X','utf8',f'tools/test_{n}.py']) for n in (
         'dual_dispatch','dual_config','dual_owner','dual_sms','dual_push','ap_provisioning','cellular_http',
-        'daily_heartbeat','modem_refresh','modem_uart','scheduled_sms_health','sms_timestamp','web_performance')]
+        'daily_heartbeat','modem_refresh','modem_uart','scheduled_sms_health','sms_timestamp','web_performance',
+        # 上游 1.1.8 新增的回归
+        'pdu_decode','inbox_and_config_fixes','esim_lpa_fixes')]
     tests += [(Path(f).stem,['node',f]) for f in ('tests/ap_provisioning_ui_test.js','tests/keepalive_ui_test.js',
-        'tests/modem_refresh_ui_test.js','tests/dual_target_ui_test.js','tools/tests/test_scheduled_sms_ui.js')]
+        'tests/modem_refresh_ui_test.js','tests/dual_target_ui_test.js','tools/tests/test_scheduled_sms_ui.js',
+        'tests/inbox_and_status_ui_test.js')]
     for sim in ('1','2'):
         for name in ('ui_notifications_test','web_loading_test'):
             tests.append((name+'_sim'+sim,['node','tests/'+name+'.js']))

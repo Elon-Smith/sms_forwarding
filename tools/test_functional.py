@@ -14,7 +14,8 @@ CONFIG='components/idf_config/idf_config.cpp'
 UTIL='components/idf_logbuf/idf_util.cpp'
 INCLUDES=['tests/host/stubs','components/idf_board/include','components/idf_config/include',
           'components/idf_push/include','components/idf_logbuf/include']
-PDU_FLAGS=['-Wno-sign-compare','-Wno-unused-parameter','-Wno-unused-but-set-variable','-Wno-vla']
+# -Wno-implicit-fallthrough：GCC 不识别上游 pdulib 里 `// [[fallthrough]]` 的注释写法（Zig/clang 的 -Wextra 不含此项）
+PDU_FLAGS=['-Wno-sign-compare','-Wno-unused-parameter','-Wno-unused-but-set-variable','-Wno-vla','-Wno-implicit-fallthrough']
 
 
 def push_protocol():
@@ -85,7 +86,7 @@ def inbox_storage():
 
 def esim_codec():
     print(run_cpp('esim_codec',source('tests/host/test_esim_codec.cpp'),
-        ['components/idf_esim/include'],['components/idf_esim/idf_esim_codec.cpp']),end='')
+        ['components/idf_esim/include','components/idf_logbuf/include'],['components/idf_esim/idf_esim_codec.cpp',UTIL]),end='')
 
 
 def wifi_reconnect():
